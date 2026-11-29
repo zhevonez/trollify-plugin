@@ -1,0 +1,57 @@
+use pumpkin_plugin_api_v0_2::{
+    Context,
+    command::{ArgumentType, Command, CommandNode, StringType},
+};
+
+use crate::permissions::{PERM_ABOUT, PERM_USE};
+
+mod troll;
+mod trollify;
+
+use troll::{OnlinePlayerSuggester, TrollTargetHandler, TrollUsageHandler};
+use trollify::{
+    AboutCommand, CheckUpdateCommand, DefaultLangSetCommand, HelpCommand, LangInfoCommand,
+    LangSetCommand, LangSuggester,
+};
+
+pub fn register(context: &Context) {
+    let trollify_cmd = Command::new(
+        &["trollify".to_string()],
+        "Trollify service commands",
+    )
+    .then(CommandNode::literal("about").execute(AboutCommand))
+    .then(CommandNode::literal("help").execute(HelpCommand))
+    .then(CommandNode::literal("checkupdate").execute(CheckUpdateCommand))
+    .then(
+        CommandNode::literal("lang")
+            .then(
+                CommandNode::argument("code", &ArgumentType::String(StringType::SingleWord))
+                    .suggest(LangSuggester { allow_reset: true })
+                    .execute(LangSetCommand),
+            )
+            .execute(LangInfoCommand),
+    )
+    .then(
+        CommandNode::literal("defaultlang").then(
+            CommandNode::argument("code", &ArgumentType::String(StringType::SingleWord))
+                .suggest(LangSuggester { allow_reset: false })
+                .execute(DefaultLangSetCommand),
+        ),
+    )
+    .execute(AboutCommand);
+
+    context.register_command(trollify_cmd, PERM_ABOUT);
+
+    let troll_cmd = Command::new(
+        &["troll".to_string()],
+        "Open the troll GUI for a player",
+    )
+    .then(
+        CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
+            .suggest(OnlinePlayerSuggester)
+            .execute(TrollTargetHandler),
+    )
+    .execute(TrollUsageHandler);
+
+    context.register_command(troll_cmd, PERM_USE);
+}
