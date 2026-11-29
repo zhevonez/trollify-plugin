@@ -1,0 +1,22 @@
+[package]
+name = "trollify-plugin"
+version = "0.1.0"
+edition = "2024"
+authors = ["zhevonez", "distrector"]
+description = "Trolling plugin for Pumpkin MC (WASM Plugin API v0.2)"
+license = "MIT"
+repository = "https://github.com/zhevonez/trollify-plugin"
+keywords = ["pumpkin", "minecraft", "plugin", "wasm", "troll"]
+
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pumpkin-plugin-api-v0_2 = { git = "https://github.com/Pumpkin-MC/Pumpkin" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+
+[profile.release]
+lto = true
