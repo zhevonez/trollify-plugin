@@ -1,0 +1,16 @@
+/target/
+
+.vscode/
+.idea/
+*.swp
+
+world/
+plugins/
+logs/
+*.exe
+*.wasm
+*.log
+pumpkin.toml
+
+.DS_Store
+Thumbs.db
