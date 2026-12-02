@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "trollify-plugin"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "pumpkin-plugin-api-v0_2",
  "serde",

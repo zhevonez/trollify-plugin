@@ -8,14 +8,13 @@ use std::{
 };
 
 use pumpkin_plugin_api_v0_2::{
-    ItemStack, Player, TextComponent,
+    EntityType, ItemStack, Player, Server, TextComponent,
+    boss_bar::{BossBar, BossBarColor, BossBarDivision, BossBarMetadata},
+    command::CommandSender,
     common::{BlockPos, NamedColor},
     host::{
         sounds::SoundCategory,
         status_effect::{StatusEffectInstance, StatusEffectType},
-    },
-    java_dialog::{
-        Action, ActionButton, AfterAction, CustomClickAction, Dialog, DialogBody, DialogType,
     },
     player::{PlayerWeather, ProjectileType},
     scheduler,
@@ -23,9 +22,10 @@ use pumpkin_plugin_api_v0_2::{
     world::{self, EquipmentSlot},
 };
 
-use crate::{i18n, text};
+use crate::{i18n, nbt_wire, stats, text, toggles};
 
 pub const DIALOG_PRANK_ID: &str = "trollify:anticheat_prank";
+const PLAY_SHOW_DIALOG_PACKET_ID_26_3: i32 = 143;
 
 static CURSES: OnceLock<Mutex<HashMap<String, CurseEntry>>> = OnceLock::new();
 static RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -58,7 +58,7 @@ pub fn cancel_curse(uuid: &Uuid) {
     }
 }
 
-pub fn cancel_all_curses() {
+pub async fn cleanup_on_unload() {
     let ids: Vec<u32> = curses_map()
         .lock()
         .ok()
@@ -67,9 +67,12 @@ pub fn cancel_all_curses() {
     for id in ids {
         scheduler::cancel_task(id);
     }
+    for bar in toggles::take_all_bossbars() {
+        bar.remove_all().await;
+    }
 }
 
-fn next_rand(modulo: usize) -> usize {
+pub fn next_rand(modulo: usize) -> usize {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos() as u64);
@@ -80,54 +83,154 @@ fn next_rand(modulo: usize) -> usize {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrollAction {
-    // Физика
+    // Page 0: Физика
     Launch,
     Slap,
     ToggleFreeze,
     Levitate,
     Spin180,
     Barrage,
-    // Иллюзии
+    // Page 0: Иллюзии
     FakeLava,
     Apocalypse,
     PumpkinHelmet,
     FakeCreeper,
     Screamer,
     FakeLightning,
-    // Хаос
-    Dizzy,
-    DropItem,
+    // Page 0: Шейдеры (26.3+)
+    ShaderCreeper,
+    ShaderSpider,
+    ShaderInvert,
+    ShaderBlur,
+    ShaderClear,
+    // Page 1: Пассивные тумблеры
+    ToggleSneakSpring,
+    ToggleChatGarble,
+    FakeDiamonds,
+    ToggleGhost,
+    // Page 1: Хаос, Камера, Боссбар и Пранки
+    HijackCamera,
+    ToggleBossBar,
     ToggleCurse,
     FakeDialog,
+    DropItem,
+    Dizzy,
     SpookySound,
-    // Сброс
+    // Общее
     Cleanse,
 }
 
 impl TrollAction {
-    pub const fn from_slot(slot: i16) -> Option<Self> {
-        match slot {
-            11 => Some(Self::Launch),
-            12 => Some(Self::Slap),
-            13 => Some(Self::ToggleFreeze),
-            14 => Some(Self::Levitate),
-            15 => Some(Self::Spin180),
-            16 => Some(Self::Barrage),
+    pub const ALL: &'static [Self] = &[
+        Self::Launch,
+        Self::Slap,
+        Self::ToggleFreeze,
+        Self::Levitate,
+        Self::Spin180,
+        Self::Barrage,
+        Self::FakeLava,
+        Self::Apocalypse,
+        Self::PumpkinHelmet,
+        Self::FakeCreeper,
+        Self::Screamer,
+        Self::FakeLightning,
+        Self::ShaderCreeper,
+        Self::ShaderSpider,
+        Self::ShaderInvert,
+        Self::ShaderBlur,
+        Self::ShaderClear,
+        Self::ToggleSneakSpring,
+        Self::ToggleChatGarble,
+        Self::FakeDiamonds,
+        Self::ToggleGhost,
+        Self::HijackCamera,
+        Self::ToggleBossBar,
+        Self::ToggleCurse,
+        Self::FakeDialog,
+        Self::DropItem,
+        Self::Dizzy,
+        Self::SpookySound,
+        Self::Cleanse,
+    ];
 
-            20 => Some(Self::FakeLava),
-            21 => Some(Self::Apocalypse),
-            22 => Some(Self::PumpkinHelmet),
-            23 => Some(Self::FakeCreeper),
-            24 => Some(Self::Screamer),
-            25 => Some(Self::FakeLightning),
+    pub const fn slug(self) -> &'static str {
+        match self {
+            Self::Launch => "launch",
+            Self::Slap => "slap",
+            Self::ToggleFreeze => "freeze",
+            Self::Levitate => "levitate",
+            Self::Spin180 => "spin",
+            Self::Barrage => "barrage",
+            Self::FakeLava => "lava",
+            Self::Apocalypse => "apocalypse",
+            Self::PumpkinHelmet => "pumpkin",
+            Self::FakeCreeper => "creeper",
+            Self::Screamer => "screamer",
+            Self::FakeLightning => "lightning",
+            Self::ShaderCreeper => "shader_creeper",
+            Self::ShaderSpider => "shader_spider",
+            Self::ShaderInvert => "shader_invert",
+            Self::ShaderBlur => "shader_blur",
+            Self::ShaderClear => "shader_clear",
+            Self::ToggleSneakSpring => "sneak_spring",
+            Self::ToggleChatGarble => "chat_garble",
+            Self::FakeDiamonds => "fake_diamonds",
+            Self::ToggleGhost => "ghost",
+            Self::HijackCamera => "camera",
+            Self::ToggleBossBar => "bossbar",
+            Self::ToggleCurse => "curse",
+            Self::FakeDialog => "dialog",
+            Self::DropItem => "drop",
+            Self::Dizzy => "dizzy",
+            Self::SpookySound => "sound",
+            Self::Cleanse => "cleanse",
+        }
+    }
 
-            29 => Some(Self::Dizzy),
-            30 => Some(Self::DropItem),
-            31 => Some(Self::ToggleCurse),
-            32 => Some(Self::FakeDialog),
-            33 => Some(Self::SpookySound),
+    pub fn from_slug(s: &str) -> Option<Self> {
+        let lower = s.to_lowercase();
+        Self::ALL.iter().copied().find(|a| a.slug() == lower)
+    }
 
-            47 => Some(Self::Cleanse),
+    pub const fn from_slot(page: u8, slot: i16) -> Option<Self> {
+        match (page, slot) {
+            (_, 47) => Some(Self::Cleanse),
+
+            // Page 0
+            (0, 11) => Some(Self::Launch),
+            (0, 12) => Some(Self::Slap),
+            (0, 13) => Some(Self::ToggleFreeze),
+            (0, 14) => Some(Self::Levitate),
+            (0, 15) => Some(Self::Spin180),
+            (0, 16) => Some(Self::Barrage),
+
+            (0, 20) => Some(Self::FakeLava),
+            (0, 21) => Some(Self::Apocalypse),
+            (0, 22) => Some(Self::PumpkinHelmet),
+            (0, 23) => Some(Self::FakeCreeper),
+            (0, 24) => Some(Self::Screamer),
+            (0, 25) => Some(Self::FakeLightning),
+
+            (0, 29) => Some(Self::ShaderCreeper),
+            (0, 30) => Some(Self::ShaderSpider),
+            (0, 31) => Some(Self::ShaderInvert),
+            (0, 32) => Some(Self::ShaderBlur),
+            (0, 33) => Some(Self::ShaderClear),
+
+            // Page 1
+            (1, 11) => Some(Self::ToggleSneakSpring),
+            (1, 12) => Some(Self::ToggleChatGarble),
+            (1, 13) => Some(Self::FakeDiamonds),
+            (1, 14) => Some(Self::ToggleGhost),
+
+            (1, 20) => Some(Self::HijackCamera),
+            (1, 21) => Some(Self::ToggleBossBar),
+            (1, 22) => Some(Self::ToggleCurse),
+            (1, 23) => Some(Self::FakeDialog),
+            (1, 24) => Some(Self::DropItem),
+            (1, 25) => Some(Self::Dizzy),
+            (1, 29) => Some(Self::SpookySound),
+
             _ => None,
         }
     }
@@ -146,19 +249,75 @@ impl TrollAction {
             Self::FakeCreeper => "troll.creeper.name",
             Self::Screamer => "troll.screamer.name",
             Self::FakeLightning => "troll.lightning.name",
-            Self::Dizzy => "troll.dizzy.name",
-            Self::DropItem => "troll.drop.name",
+            Self::ShaderCreeper => "troll.shader_creeper.name",
+            Self::ShaderSpider => "troll.shader_spider.name",
+            Self::ShaderInvert => "troll.shader_invert.name",
+            Self::ShaderBlur => "troll.shader_blur.name",
+            Self::ShaderClear => "troll.shader_clear.name",
+            Self::ToggleSneakSpring => "troll.sneak_spring.name",
+            Self::ToggleChatGarble => "troll.chat_garble.name",
+            Self::FakeDiamonds => "troll.fake_diamonds.name",
+            Self::ToggleGhost => "troll.ghost.name",
+            Self::HijackCamera => "troll.camera.name",
+            Self::ToggleBossBar => "troll.bossbar.name",
             Self::ToggleCurse => "troll.curse.name",
             Self::FakeDialog => "troll.dialog.name",
+            Self::DropItem => "troll.drop.name",
+            Self::Dizzy => "troll.dizzy.name",
             Self::SpookySound => "troll.sound.name",
             Self::Cleanse => "gui.cleanse.name",
         }
     }
 }
 
-pub async fn execute(action: TrollAction, caller: &Player, target: &Player, caller_lang: &str) {
+pub enum Caller<'a> {
+    Player(&'a Player),
+    Sender(&'a CommandSender),
+}
+
+impl Caller<'_> {
+    fn send(&self, msg: TextComponent) {
+        match self {
+            Self::Player(p) => p.send_system_message(msg, false),
+            Self::Sender(s) => s.send_message(msg),
+        }
+    }
+
+    fn identity(&self) -> (String, String) {
+        match self {
+            Self::Player(p) => (p.get_id().to_string(), p.get_name()),
+            Self::Sender(s) => {
+                if let Some(p) = s.as_player() {
+                    (p.get_id().to_string(), p.get_name())
+                } else {
+                    ("console".to_string(), "CONSOLE".to_string())
+                }
+            }
+        }
+    }
+}
+
+pub async fn execute(
+    action: TrollAction,
+    caller: Caller<'_>,
+    server: &Server,
+    target: &Player,
+    caller_lang: &str,
+) {
     let target_name = target.get_name();
+    let target_uuid = target.get_id();
     let target_lang = i18n::resolve_player_lang(target);
+
+    if action != TrollAction::Cleanse {
+        let (admin_id, admin_name) = caller.identity();
+        stats::record(
+            &admin_id,
+            &admin_name,
+            &target_uuid.to_string(),
+            &target_name,
+            action.slug(),
+        );
+    }
 
     match action {
         TrollAction::Launch => {
@@ -169,7 +328,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 1.0,
                 1.0,
             );
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Slap => {
             target.send_hurt_animation(90.0);
@@ -180,7 +339,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 1.0,
                 1.0,
             );
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::ToggleFreeze => {
             let locked = !target.is_movement_locked();
@@ -199,10 +358,11 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
             } else {
                 "troll.freeze.off"
             };
-            caller.send_system_message(
-                text::success(&i18n::tr_args(caller_lang, key, &[("player", &target_name)])),
-                false,
-            );
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                key,
+                &[("player", &target_name)],
+            )));
         }
         TrollAction::Levitate => {
             target
@@ -215,7 +375,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                     show_icon: false,
                 })
                 .await;
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Spin180 => {
             spin_180(target);
@@ -225,7 +385,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 0.8,
                 1.2,
             );
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Barrage => {
             for i in 0..4 {
@@ -242,7 +402,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 1.0,
                 0.9,
             );
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::FakeLava => {
             if let Some(lava_block) = world::get_block_by_name("minecraft:lava") {
@@ -271,16 +431,15 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                     1.0,
                 );
 
-                let target_uuid = target.get_id();
-                scheduler::schedule_delayed_task(80, move |server| async move {
-                    if let Some(p) = server.get_player_by_uuid(target_uuid) {
+                scheduler::schedule_delayed_task(80, move |srv| async move {
+                    if let Some(p) = srv.get_player_by_uuid(target_uuid) {
                         for bpos in changed {
                             p.reset_block_change(bpos);
                         }
                     }
                 });
             }
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Apocalypse => {
             let active = target.get_player_weather().is_some() || target.get_player_time().is_some();
@@ -304,10 +463,11 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
             } else {
                 "troll.apocalypse.on"
             };
-            caller.send_system_message(
-                text::success(&i18n::tr_args(caller_lang, key, &[("player", &target_name)])),
-                false,
-            );
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                key,
+                &[("player", &target_name)],
+            )));
         }
         TrollAction::PumpkinHelmet => {
             let entity_id = target.as_entity().get_id();
@@ -322,9 +482,8 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 1.1,
             );
 
-            let target_uuid = target.get_id();
-            scheduler::schedule_delayed_task(100, move |server| async move {
-                if let Some(p) = server.get_player_by_uuid(target_uuid) {
+            scheduler::schedule_delayed_task(100, move |srv| async move {
+                if let Some(p) = srv.get_player_by_uuid(target_uuid) {
                     let real_helmet = p
                         .as_entity()
                         .as_living()
@@ -333,7 +492,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                         .await;
                 }
             });
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::FakeCreeper => {
             target.play_custom_sound(
@@ -346,7 +505,7 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 .color_named(NamedColor::Green)
                 .bold(true);
             target.show_actionbar(msg);
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Screamer => {
             target.send_title_animation(5, 40, 10);
@@ -363,12 +522,228 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 1.0,
                 0.7,
             );
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::FakeLightning => {
             let w = target.get_world();
             w.strike_lightning(target.get_position(), true).await;
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ShaderCreeper => {
+            toggle_shader(target, "minecraft:creeper").await;
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ShaderSpider => {
+            toggle_shader(target, "minecraft:spider").await;
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ShaderInvert => {
+            toggle_shader(target, "minecraft:invert").await;
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ShaderBlur => {
+            toggle_shader(target, "minecraft:blur").await;
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ShaderClear => {
+            target.clear_post_effects().await;
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ToggleSneakSpring => {
+            let enabled = toggles::update(&target_uuid, |t| {
+                t.sneak_spring = !t.sneak_spring;
+                t.sneak_spring
+            })
+            .unwrap_or(false);
+            let key = if enabled {
+                "troll.sneak_spring.on"
+            } else {
+                "troll.sneak_spring.off"
+            };
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                key,
+                &[("player", &target_name)],
+            )));
+        }
+        TrollAction::ToggleChatGarble => {
+            let enabled = toggles::update(&target_uuid, |t| {
+                t.chat_garble = !t.chat_garble;
+                t.chat_garble
+            })
+            .unwrap_or(false);
+            let key = if enabled {
+                "troll.chat_garble.on"
+            } else {
+                "troll.chat_garble.off"
+            };
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                key,
+                &[("player", &target_name)],
+            )));
+        }
+        TrollAction::FakeDiamonds => {
+            if let Some(ore) = world::get_block_by_name("minecraft:deepslate_diamond_ore") {
+                let ore_id = ore.default_state_id;
+                let pos = target.get_position();
+                let yaw_rad = target.get_yaw().to_radians() as f64;
+                let fx = (pos.0 - yaw_rad.sin() * 2.5).floor() as i32;
+                let fy = pos.1.floor() as i32;
+                let fz = (pos.2 + yaw_rad.cos() * 2.5).floor() as i32;
+
+                let cluster = [
+                    BlockPos { x: fx, y: fy, z: fz },
+                    BlockPos { x: fx + 1, y: fy, z: fz },
+                    BlockPos { x: fx, y: fy + 1, z: fz },
+                    BlockPos { x: fx + 1, y: fy + 1, z: fz },
+                ];
+                for bpos in cluster {
+                    target.send_block_change(bpos, ore_id);
+                }
+                toggles::update(&target_uuid, |t| {
+                    t.fake_diamond_blocks.extend_from_slice(&cluster);
+                });
+            }
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ToggleGhost => {
+            let enabled = toggles::update(&target_uuid, |t| {
+                t.ghost_hide_others = !t.ghost_hide_others;
+                t.ghost_hide_others
+            })
+            .unwrap_or(false);
+
+            for other in server.get_all_players() {
+                if other.get_id().to_string() != target_uuid.to_string() {
+                    if enabled {
+                        target.hide_player(other);
+                    } else {
+                        target.show_player(other);
+                    }
+                }
+            }
+
+            let key = if enabled {
+                "troll.ghost.on"
+            } else {
+                "troll.ghost.off"
+            };
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                key,
+                &[("player", &target_name)],
+            )));
+        }
+        TrollAction::HijackCamera => {
+            let pos = target.get_position();
+            let spawn_pos = (pos.0, pos.1 + 2.5, pos.2);
+            let w = target.get_world();
+            let bat = w.spawn_entity(EntityType::Bat, spawn_pos).await;
+            bat.set_custom_name(TextComponent::text("👻"));
+            let bat_id = bat.get_id();
+            target.set_camera_entity_id(bat_id);
+
+            scheduler::schedule_delayed_task(80, move |srv| async move {
+                if let Some(p) = srv.get_player_by_uuid(target_uuid) {
+                    p.reset_camera();
+                    if let Some(entity) = p.get_world().get_entity_by_id(bat_id as i32) {
+                        entity.remove();
+                    }
+                }
+            });
+            notify_done(&caller, caller_lang, action, &target_name);
+        }
+        TrollAction::ToggleBossBar => {
+            if let Some(existing) = toggles::take_bossbar(&target_uuid) {
+                existing.remove_all().await;
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    "troll.bossbar.off",
+                    &[("player", &target_name)],
+                )));
+            } else if let Some(p) = server.get_player_by_uuid(target_uuid) {
+                let title = TextComponent::text(&i18n::tr(&target_lang, "troll.bossbar.bar_title"))
+                    .color_named(NamedColor::DarkRed)
+                    .bold(true);
+                let bar = BossBar::new(title, BossBarColor::Red, BossBarDivision::Notches10);
+                bar.set_health(1.0).await;
+                bar.set_metadata(BossBarMetadata {
+                    darken_sky: true,
+                    dragon_bar: false,
+                    create_fog: true,
+                })
+                .await;
+                bar.add_player(p).await;
+                toggles::set_bossbar(&target_uuid, bar);
+                target.play_custom_sound(
+                    "minecraft:entity.wither.spawn",
+                    SoundCategory::Hostile,
+                    0.7,
+                    0.8,
+                );
+
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    "troll.bossbar.on",
+                    &[("player", &target_name)],
+                )));
+            }
+        }
+        TrollAction::ToggleCurse => {
+            if is_cursed(&target_uuid) {
+                cancel_curse(&target_uuid);
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    "troll.curse.off",
+                    &[("player", &target_name)],
+                )));
+            } else {
+                start_curse(target_uuid);
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    "troll.curse.on",
+                    &[("player", &target_name)],
+                )));
+            }
+        }
+        TrollAction::FakeDialog => {
+            let sent_raw = if let Some(java) = target.as_java() {
+                let ver_debug = format!("{:?}", java.get_version());
+                if ver_debug.contains("26") {
+                    let payload = nbt_wire::build_notice_dialog_packet_payload(
+                        &i18n::tr(&target_lang, "troll.dialog.title"),
+                        &i18n::tr(&target_lang, "troll.dialog.body"),
+                        &i18n::tr(&target_lang, "troll.dialog.button"),
+                        &i18n::tr(&target_lang, "troll.dialog.tooltip"),
+                        DIALOG_PRANK_ID,
+                    );
+                    java.send_raw_packet(PLAY_SHOW_DIALOG_PACKET_ID_26_3, &payload);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            if sent_raw {
+                notify_done(&caller, caller_lang, action, &target_name);
+            } else {
+                target.send_system_message(
+                    text::error(&i18n::tr(&target_lang, "troll.dialog.body")),
+                    false,
+                );
+                caller.send(text::info(&i18n::tr_args(
+                    caller_lang,
+                    "troll.dialog.no_java",
+                    &[("player", &target_name)],
+                )));
+            }
+        }
+        TrollAction::DropItem => {
+            target.drop_held_item(false).await;
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Dizzy => {
             target
@@ -391,95 +766,33 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                     show_icon: false,
                 })
                 .await;
-            notify_done(caller, caller_lang, action, &target_name);
-        }
-        TrollAction::DropItem => {
-            target.drop_held_item(false).await;
-            notify_done(caller, caller_lang, action, &target_name);
-        }
-        TrollAction::ToggleCurse => {
-            let target_uuid = target.get_id();
-            if is_cursed(&target_uuid) {
-                cancel_curse(&target_uuid);
-                caller.send_system_message(
-                    text::success(&i18n::tr_args(
-                        caller_lang,
-                        "troll.curse.off",
-                        &[("player", &target_name)],
-                    )),
-                    false,
-                );
-            } else {
-                start_curse(target_uuid);
-                caller.send_system_message(
-                    text::success(&i18n::tr_args(
-                        caller_lang,
-                        "troll.curse.on",
-                        &[("player", &target_name)],
-                    )),
-                    false,
-                );
-            }
-        }
-        TrollAction::FakeDialog => {
-            if let Some(java) = target.as_java() {
-                let dialog = Dialog {
-                    title: TextComponent::text(&i18n::tr(&target_lang, "troll.dialog.title"))
-                        .color_named(NamedColor::Red)
-                        .bold(true),
-                    type_: DialogType::MultiAction,
-                    body: vec![DialogBody::PlainMessage(
-                        TextComponent::text(&i18n::tr(&target_lang, "troll.dialog.body"))
-                            .color_named(NamedColor::Gray),
-                    )],
-                    inputs: vec![],
-                    buttons: vec![ActionButton {
-                        text: TextComponent::text(&i18n::tr(&target_lang, "troll.dialog.button"))
-                            .color_named(NamedColor::Yellow)
-                            .bold(true),
-                        tooltip: Some(
-                            TextComponent::text(&i18n::tr(&target_lang, "troll.dialog.tooltip"))
-                                .color_named(NamedColor::Gray),
-                        ),
-                        width: Some(200),
-                        action: Action::CustomClick(CustomClickAction {
-                            id: DIALOG_PRANK_ID.to_string(),
-                            payload: None,
-                        }),
-                    }],
-                    links: vec![],
-                    after_action: Some(AfterAction::Pop),
-                    can_close_with_escape: true,
-                    external_title: None,
-                };
-                java.show_dialog(dialog).await;
-                notify_done(caller, caller_lang, action, &target_name);
-            } else {
-                target.send_system_message(
-                    text::error(&i18n::tr(&target_lang, "troll.dialog.body")),
-                    false,
-                );
-                caller.send_system_message(
-                    text::info(&i18n::tr_args(
-                        caller_lang,
-                        "troll.dialog.no_java",
-                        &[("player", &target_name)],
-                    )),
-                    false,
-                );
-            }
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::SpookySound => {
             play_random_spooky(target);
-            notify_done(caller, caller_lang, action, &target_name);
+            notify_done(&caller, caller_lang, action, &target_name);
         }
         TrollAction::Cleanse => {
             target.clear_effects();
+            target.clear_post_effects().await;
             target.set_movement_locked(false);
             target.set_freeze_ticks(0);
             target.reset_player_weather();
             target.reset_player_time();
-            cancel_curse(&target.get_id());
+            target.reset_camera();
+            cancel_curse(&target_uuid);
+
+            for bpos in toggles::clear_all_for(&target_uuid) {
+                target.reset_block_change(bpos);
+            }
+            for other in server.get_all_players() {
+                if other.get_id().to_string() != target_uuid.to_string() {
+                    target.show_player(other);
+                }
+            }
+            if let Some(bar) = toggles::take_bossbar(&target_uuid) {
+                bar.remove_all().await;
+            }
 
             let entity_id = target.as_entity().get_id();
             let real_helmet = target
@@ -490,15 +803,20 @@ pub async fn execute(action: TrollAction, caller: &Player, target: &Player, call
                 .send_equipment_change(entity_id, EquipmentSlot::Head, real_helmet)
                 .await;
 
-            caller.send_system_message(
-                text::success(&i18n::tr_args(
-                    caller_lang,
-                    "troll.cleanse.done",
-                    &[("player", &target_name)],
-                )),
-                false,
-            );
+            caller.send(text::success(&i18n::tr_args(
+                caller_lang,
+                "troll.cleanse.done",
+                &[("player", &target_name)],
+            )));
         }
+    }
+}
+
+async fn toggle_shader(target: &Player, id: &str) {
+    if target.has_post_effect(id) {
+        target.remove_post_effect(id.to_string()).await;
+    } else {
+        target.add_post_effect(id.to_string()).await;
     }
 }
 
@@ -513,7 +831,7 @@ fn spin_180(target: &Player) {
     target.look_at(behind);
 }
 
-fn play_random_spooky(target: &Player) {
+pub fn play_random_spooky(target: &Player) {
     const SOUNDS: &[(&str, SoundCategory, f32)] = &[
         ("minecraft:ambient.cave", SoundCategory::Ambient, 0.9),
         ("minecraft:entity.ghast.scream", SoundCategory::Hostile, 0.8),
@@ -527,15 +845,13 @@ fn play_random_spooky(target: &Player) {
 
 fn start_curse(target_uuid: Uuid) {
     let key = target_uuid.to_string();
-    let task_uuid = target_uuid;
     let key_clone = key.clone();
 
-    // Каждые 200 тиков (10 сек), 6 раз подряд = 60 секунд
     let task_id = scheduler::schedule_repeating_task(100, 200, move |server| {
         let key_inner = key_clone.clone();
         async move {
-            let Some(target) = server.get_player_by_uuid(task_uuid) else {
-                cancel_curse(&task_uuid);
+            let Some(target) = server.get_player_by_uuid(target_uuid) else {
+                cancel_curse(&target_uuid);
                 return;
             };
 
@@ -589,12 +905,12 @@ fn start_curse(target_uuid: Uuid) {
     }
 }
 
-fn notify_done(caller: &Player, caller_lang: &str, action: TrollAction, target_name: &str) {
+fn notify_done(caller: &Caller<'_>, caller_lang: &str, action: TrollAction, target_name: &str) {
     let action_name = i18n::tr(caller_lang, action.title_key());
     let msg = i18n::tr_args(
         caller_lang,
         "troll.done",
         &[("action", &action_name), ("player", target_name)],
     );
-    caller.send_system_message(text::success(&msg), false);
+    caller.send(text::success(&msg));
 }

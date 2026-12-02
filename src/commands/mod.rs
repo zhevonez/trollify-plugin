@@ -8,10 +8,13 @@ use crate::permissions::{PERM_ABOUT, PERM_USE};
 mod troll;
 mod trollify;
 
-use troll::{OnlinePlayerSuggester, TrollTargetHandler, TrollUsageHandler};
+use troll::{
+    OnlinePlayerSuggester, TrollActionCommandHandler, TrollActionSuggester, TrollTargetHandler,
+    TrollUsageHandler,
+};
 use trollify::{
     AboutCommand, CheckUpdateCommand, DefaultLangSetCommand, HelpCommand, LangInfoCommand,
-    LangSetCommand, LangSuggester,
+    LangSetCommand, LangSuggester, TopCommand,
 };
 
 pub fn register(context: &Context) {
@@ -21,6 +24,7 @@ pub fn register(context: &Context) {
     )
     .then(CommandNode::literal("about").execute(AboutCommand))
     .then(CommandNode::literal("help").execute(HelpCommand))
+    .then(CommandNode::literal("top").execute(TopCommand))
     .then(CommandNode::literal("checkupdate").execute(CheckUpdateCommand))
     .then(
         CommandNode::literal("lang")
@@ -44,11 +48,16 @@ pub fn register(context: &Context) {
 
     let troll_cmd = Command::new(
         &["troll".to_string()],
-        "Open the troll GUI for a player",
+        "Open the troll GUI or execute a troll action directly",
     )
     .then(
         CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
             .suggest(OnlinePlayerSuggester)
+            .then(
+                CommandNode::argument("action", &ArgumentType::String(StringType::SingleWord))
+                    .suggest(TrollActionSuggester)
+                    .execute(TrollActionCommandHandler),
+            )
             .execute(TrollTargetHandler),
     )
     .execute(TrollUsageHandler);

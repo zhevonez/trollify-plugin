@@ -7,7 +7,12 @@ use pumpkin_plugin_api_v0_2::{
     commands::{CommandHandler, CommandSuggestionHandler},
 };
 
-use crate::{gui, i18n, text};
+use crate::{
+    gui, i18n,
+    permissions::{PERM_ADMIN, PERM_EXEMPT},
+    text,
+    trolls::{self, Caller, TrollAction},
+};
 
 pub struct TrollUsageHandler;
 
@@ -58,8 +63,10 @@ impl CommandHandler for TrollTargetHandler {
             ))));
         };
 
+        check_exempt(&sender, Some(&caller), &target, &caller_lang).await?;
+
         let resolved_name = target.get_name();
-        gui::open_troll_gui(&caller, &target).await;
+        gui::open_troll_gui(&caller, &target, 0).await;
         caller.send_system_message(
             text::success(&i18n::tr_args(
                 &caller_lang,
@@ -71,6 +78,85 @@ impl CommandHandler for TrollTargetHandler {
 
         Ok(1)
     }
+}
+
+pub struct TrollActionCommandHandler;
+
+impl CommandHandler for TrollActionCommandHandler {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        server: Server,
+        args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let caller_lang = i18n::resolve_sender_lang(&sender);
+
+        let target_name = match args.get_value("player") {
+            Arg::Simple(name) => name,
+            _ => return Err(CommandError::InvalidConsumption(None)),
+        };
+        let action_slug = match args.get_value("action") {
+            Arg::Simple(slug) => slug,
+            _ => return Err(CommandError::InvalidConsumption(None)),
+        };
+
+        let Some(action) = TrollAction::from_slug(&action_slug) else {
+            return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
+                &caller_lang,
+                "cmd.troll.unknown_action",
+                &[("action", &action_slug)],
+            ))));
+        };
+
+        let Some(target) = find_online_player(&server, &target_name) else {
+            return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
+                &caller_lang,
+                "cmd.troll.not_found",
+                &[("player", &target_name)],
+            ))));
+        };
+
+        let caller_player = sender.as_player();
+        check_exempt(&sender, caller_player.as_ref(), &target, &caller_lang).await?;
+
+        trolls::execute(
+            action,
+            Caller::Sender(&sender),
+            &server,
+            &target,
+            &caller_lang,
+        )
+        .await;
+
+        Ok(1)
+    }
+}
+
+async fn check_exempt(
+    sender: &CommandSender,
+    caller_player: Option<&Player>,
+    target: &Player,
+    caller_lang: &str,
+) -> Result<(), CommandError> {
+    if sender.is_console() {
+        return Ok(());
+    }
+    if let Some(caller) = caller_player
+        && caller.get_id().to_string() == target.get_id().to_string()
+    {
+        return Ok(());
+    }
+    if sender.has_permission(PERM_ADMIN.to_string()).await {
+        return Ok(());
+    }
+    if target.has_permission(PERM_EXEMPT.to_string()).await {
+        return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
+            caller_lang,
+            "cmd.troll.exempt",
+            &[("player", &target.get_name())],
+        ))));
+    }
+    Ok(())
 }
 
 pub struct OnlinePlayerSuggester;
@@ -90,6 +176,34 @@ impl CommandSuggestionHandler for OnlinePlayerSuggester {
             .filter(|name| name.to_lowercase().starts_with(&prefix))
             .map(|value| CommandSuggestion {
                 value,
+                tooltip: None,
+            })
+            .collect();
+
+        CommandSuggestions {
+            start: request.start,
+            length: request.cursor.saturating_sub(request.start),
+            values,
+        }
+    }
+}
+
+pub struct TrollActionSuggester;
+
+impl CommandSuggestionHandler for TrollActionSuggester {
+    async fn suggest(
+        &self,
+        _sender: CommandSender,
+        _server: Server,
+        request: SuggestionRequest,
+    ) -> CommandSuggestions {
+        let prefix = request.remaining.to_lowercase();
+        let values = TrollAction::ALL
+            .iter()
+            .map(|a| a.slug())
+            .filter(|slug| slug.starts_with(&prefix))
+            .map(|slug| CommandSuggestion {
+                value: slug.to_string(),
                 tooltip: None,
             })
             .collect();

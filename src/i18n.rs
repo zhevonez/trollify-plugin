@@ -9,8 +9,13 @@ use pumpkin_plugin_api_v0_2::{Player, command::CommandSender};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-const EMBEDDED_EN: &str = include_str!("../lang/en_us.json");
-const EMBEDDED_RU: &str = include_str!("../lang/ru_ru.json");
+const EMBEDDED_LANGS: &[(&str, &str)] = &[
+    ("en_us", include_str!("../lang/en_us.json")),
+    ("ru_ru", include_str!("../lang/ru_ru.json")),
+    ("de_de", include_str!("../lang/de_de.json")),
+    ("es_es", include_str!("../lang/es_es.json")),
+    ("zh_cn", include_str!("../lang/zh_cn.json")),
+];
 const FALLBACK_LANG: &str = "en_us";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,19 +44,19 @@ pub fn init(data_folder: &str) {
     let data_path = PathBuf::from(data_folder);
     let mut bundles = HashMap::new();
 
-    let en_map: HashMap<String, String> =
-        serde_json::from_str(EMBEDDED_EN).unwrap_or_default();
-    let ru_map: HashMap<String, String> =
-        serde_json::from_str(EMBEDDED_RU).unwrap_or_default();
-    bundles.insert("en_us".to_string(), en_map.clone());
-    bundles.insert("ru_ru".to_string(), ru_map.clone());
+    for &(code, content) in EMBEDDED_LANGS {
+        let map: HashMap<String, String> =
+            serde_json::from_str(content).unwrap_or_default();
+        bundles.insert(code.to_string(), map);
+    }
 
     let lang_dir = data_path.join("lang");
     if let Err(err) = fs::create_dir_all(&lang_dir) {
         warn!("Cannot create data/lang folder (fs.write.data missing?): {err}. Using embedded translations.");
     } else {
-        ensure_default_lang_file(&lang_dir.join("en_us.json"), EMBEDDED_EN);
-        ensure_default_lang_file(&lang_dir.join("ru_ru.json"), EMBEDDED_RU);
+        for &(code, content) in EMBEDDED_LANGS {
+            ensure_default_lang_file(&lang_dir.join(format!("{code}.json")), content);
+        }
         load_disk_bundles(&lang_dir, &mut bundles);
     }
 
@@ -90,7 +95,6 @@ fn load_disk_bundles(lang_dir: &Path, bundles: &mut HashMap<String, HashMap<Stri
         if let Ok(raw) = fs::read_to_string(&path)
             && let Ok(parsed) = serde_json::from_str::<HashMap<String, String>>(&raw)
         {
-            // Сохраняем встроенные ключи как базу, сверху накатываем значения с диска
             let entry = bundles.entry(lang_code).or_default();
             for (k, v) in parsed {
                 entry.insert(k, v);

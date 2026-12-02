@@ -10,6 +10,7 @@ use pumpkin_plugin_api_v0_2::{
 
 use crate::{i18n, permissions::PERM_ADMIN, text};
 use crate::updater::{self, UpdateStatus};
+use crate::stats;
 
 pub struct AboutCommand;
 
@@ -71,6 +72,7 @@ impl CommandHandler for HelpCommand {
                 "/trollify lang <code>",
                 i18n::tr_args(&lang, "help.lang", &[("langs", &langs)]),
             ),
+            ("/trollify top", i18n::tr(&lang, "help.top")),
             ("/trollify defaultlang <code>", i18n::tr(&lang, "help.defaultlang")),
             ("/trollify checkupdate", i18n::tr(&lang, "help.checkupdate")),
         ];
@@ -81,6 +83,76 @@ impl CommandHandler for HelpCommand {
                 .add_child(TextComponent::text(cmd).color_named(NamedColor::Yellow))
                 .add_child(TextComponent::text(" — ").color_named(NamedColor::DarkGray))
                 .add_child(TextComponent::text(&desc).color_named(NamedColor::Gray));
+            sender.send_message(line);
+        }
+
+        Ok(1)
+    }
+}
+
+pub struct TopCommand;
+
+impl CommandHandler for TopCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        let lang = i18n::resolve_sender_lang(&sender);
+        let data = stats::snapshot();
+
+        if data.total == 0 {
+            sender.send_message(text::info(&i18n::tr(&lang, "stats.empty")));
+            return Ok(1);
+        }
+
+        let total_str = data.total.to_string();
+        sender.send_message(
+            text::prefix().add_child(
+                TextComponent::text(&i18n::tr_args(
+                    &lang,
+                    "stats.title",
+                    &[("total", &total_str)],
+                ))
+                .color_named(NamedColor::Gold)
+                .bold(true),
+            ),
+        );
+
+        let mut targets: Vec<_> = data.by_target.into_values().collect();
+        targets.sort_by(|a, b| b.count.cmp(&a.count));
+
+        sender.send_message(text::info(&format!(
+            "  {}",
+            i18n::tr(&lang, "stats.top_targets")
+        )));
+        for (i, item) in targets.into_iter().take(5).enumerate() {
+            let line = TextComponent::text(&format!("    #{}: ", i + 1))
+                .color_named(NamedColor::DarkGray)
+                .add_child(TextComponent::text(&item.name).color_named(NamedColor::Yellow))
+                .add_child(
+                    TextComponent::text(&format!(" ({})", item.count))
+                        .color_named(NamedColor::Gray),
+                );
+            sender.send_message(line);
+        }
+
+        let mut admins: Vec<_> = data.by_admin.into_values().collect();
+        admins.sort_by(|a, b| b.count.cmp(&a.count));
+
+        sender.send_message(text::info(&format!(
+            "  {}",
+            i18n::tr(&lang, "stats.top_admins")
+        )));
+        for (i, item) in admins.into_iter().take(3).enumerate() {
+            let line = TextComponent::text(&format!("    #{}: ", i + 1))
+                .color_named(NamedColor::DarkGray)
+                .add_child(TextComponent::text(&item.name).color_named(NamedColor::Aqua))
+                .add_child(
+                    TextComponent::text(&format!(" ({})", item.count))
+                        .color_named(NamedColor::Gray),
+                );
             sender.send_message(line);
         }
 

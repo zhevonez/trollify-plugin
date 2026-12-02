@@ -9,6 +9,7 @@ use pumpkin_plugin_api_v0_2::uuid::Uuid;
 pub struct TrollSession {
     pub target_uuid: Uuid,
     pub target_name: String,
+    pub page: u8,
 }
 
 static SESSIONS: OnceLock<Mutex<HashMap<String, TrollSession>>> = OnceLock::new();
@@ -17,13 +18,14 @@ fn map() -> &'static Mutex<HashMap<String, TrollSession>> {
     SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-pub fn set_session(caller_uuid: &Uuid, target_uuid: Uuid, target_name: String) {
+pub fn set_session(caller_uuid: &Uuid, target_uuid: Uuid, target_name: String, page: u8) {
     if let Ok(mut guard) = map().lock() {
         guard.insert(
             caller_uuid.to_string(),
             TrollSession {
                 target_uuid,
                 target_name,
+                page,
             },
         );
     }

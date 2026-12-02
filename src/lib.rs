@@ -6,9 +6,12 @@ use tracing::info;
 mod commands;
 mod gui;
 mod i18n;
+mod nbt_wire;
 mod permissions;
 mod sessions;
+mod stats;
 mod text;
+mod toggles;
 mod trolls;
 mod updater;
 
@@ -35,7 +38,9 @@ impl Plugin for TrollifyPlugin {
     }
 
     async fn on_load(&self, context: Context) -> Result<()> {
-        i18n::init(&context.get_data_folder());
+        let data_dir = context.get_data_folder();
+        i18n::init(&data_dir);
+        stats::init(&data_dir);
         permissions::register(&context)?;
         commands::register(&context);
         gui::register_events(&context);
@@ -49,14 +54,14 @@ impl Plugin for TrollifyPlugin {
         info!("|                           |___/          |");
         info!("|  Version : v{:<29}|", env!("CARGO_PKG_VERSION"));
         info!("|  Runtime : Pumpkin WASM API v0.2 (WASI3) |");
-        info!("|  Modules : i18n GUI-9x6 Scheduler HTTP   |");
+        info!("|  Modules : GUI-2p Events Shaders Stats   |");
         info!("+------------------------------------------+");
 
         Ok(())
     }
 
     async fn on_unload(&self, _context: Context) -> Result<()> {
-        trolls::cancel_all_curses();
+        trolls::cleanup_on_unload().await;
         info!("Trollify (API v0.2) unloaded!");
         Ok(())
     }
