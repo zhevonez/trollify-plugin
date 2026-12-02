@@ -29,6 +29,7 @@
    Plugin "Trollify" (0.1.0) requests the following permissions:
      - fs.read.data: Allows the plugin to read files within its own data folder.
      - fs.write.data: Allows the plugin to write (and read) files within its own data folder.
+     - http.outbound: Allows the plugin to make outbound HTTP requests (through `wasi:http`)
 
    Do you want to allow these permissions and load the plugin? [y/N]: y
    ```
@@ -38,7 +39,7 @@
    If you don't have interactive console input, add this to your `pumpkin.toml` before starting:
    ```toml
    [plugins.overrides.Trollify]
-   allowed_permissions = ["fs.read.data", "fs.write.data"]
+   allowed_permissions = ["fs.read.data", "fs.write.data", "http.outbound"]
    ```
 4. Start / restart your Pumpkin server.
 
