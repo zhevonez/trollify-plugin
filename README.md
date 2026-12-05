@@ -6,10 +6,11 @@
 
 ## 🚀 Features
 - ⚡ **Pure WebAssembly (WASM Preview 3)**: Fast, sandboxed and safe.
-- 🪟 **Interactive GUI Menu**: 9 troll actions accessible via `/troll <player>`.
-  - Sky Launch, Fake Creeper, Slap & Shake, Movement Freeze, Blind & Dizzy, Levitation, Spin 180°, Drop Item, Screamer.
-- 🌐 **Multi-language Support (i18n)**: English (`en_us`) and Russian (`ru_ru`) included out of the box with per-player language settings (`/trollify lang`).
-- 🛡️ **Granular Permissions**: Based on Pumpkin's namespaced permission nodes.
+- 🪟 **Interactive GUI Menu (`/troll <player>`)**: Live target info card (HP, ping, world, gamemode, coordinates), quick language switcher, Cleanse button, and **28 troll actions**.
+- ⌨️ **CLI Execution**: Run any troll directly from chat or server console via `/troll <player> <action>`.
+- 📊 **Persistent Statistics**: Tracks trolling counts per target, admin, and action (`/trollify top`).
+- 🌐 **Multi-language Support (i18n)**: 5 languages included out of the box (`en_us`, `ru_ru`, `de_de`, `es_es`, `zh_cn`) with automatic client locale detection (`auto`) and per-player overrides (`/trollify lang`).
+- 🛡️ **Granular Permissions & Protection**: Namespaced permission nodes.
 
 <p align="center">
   <img src="assets/preview.webp" alt="Trollify Demo" width="750" /><br>
@@ -19,14 +20,14 @@
 ---
 
 ## 📦 Quick Installation
-1. Go to **[Releases](../../releases)** and download the latest `trollify_plugin.wasm`.
+1. Go to **[Releases](../../releases)** and download the latest `Trollify-*.wasm`.
 2. Place the `.wasm` file into your server's `plugins/` directory.
 3. Grant sandbox permissions using **either** method below:
 
    ### Method A: Interactive Prompt *(Recommended)*
    Just start your server. On the first run, Pumpkin will ask you in the console:
    ```text
-   Plugin "Trollify" (0.1.0) requests the following permissions:
+   Plugin "Trollify" (0.4.0) requests the following permissions:
      - fs.read.data: Allows the plugin to read files within its own data folder.
      - fs.write.data: Allows the plugin to write (and read) files within its own data folder.
      - http.outbound: Allows the plugin to make outbound HTTP requests (through `wasi:http`)
@@ -58,23 +59,37 @@ allowed_permissions = ["fs.read.data", "fs.write.data"]
 
 ## 🎮 Commands & Permissions
 
+### Commands
 | Command | Permission | Description |
 |---|---|---|
 | `/troll <player>` | `Trollify:use` | Open the trolling GUI for an online player |
+| `/troll <player> <action>` | `Trollify:use` | Execute a specific troll action directly (supports console) |
 | `/trollify [about]` | `Trollify:about` | Display plugin info and version |
 | `/trollify help` | `Trollify:about` | Show command help |
-| `/trollify lang <code\|auto\|reset>` | `Trollify:about` | Change your personal language |
-| `/trollify defaultlang <code>` | `Trollify:admin` | Set global default language (Admin) |
-| `/trollify checkupdate` | `Trollify:admin` | Check for updates (Admin) |
+| `/trollify top` | `Trollify:about` | View trolling statistics & leaderboard |
+| `/trollify lang [code\|auto\|reset]` | `Trollify:about` | View or change your personal language |
+| `/trollify defaultlang <code\|auto>` | `Trollify:admin` | Set global default language (Admin) |
+| `/trollify checkupdate` | `Trollify:admin` | Check for plugin updates on GitHub (Admin) |
+
+### Permission Nodes
+| Node | Default | Description |
+|---|---|---|
+| `Trollify:about` | `Allow` | Info, help, stats, and personal language settings |
+| `Trollify:use` | `OP (Level 2)` | Access `/troll` command and GUI |
+| `Trollify:admin` | `OP (Level 3)` | Admin commands (`defaultlang`, `checkupdate`), includes `use` & `about`, bypasses `exempt` |
+| `Trollify:exempt` | `OP (Level 4)` | Protects a player from being trolled by non-admins |
 
 ---
 
 ## 🌐 Custom Translations (i18n)
-All language files are located in the `lang/` directory in the plugin root:
+Built-in translations are embedded in the plugin binary and extracted on first startup into `<data_folder>/lang/`:
 ```text
 lang/
+├── de_de.json
 ├── en_us.json
-└── ru_ru.json
+├── es_es.json
+├── ru_ru.json
+└── zh_cn.json
 ```
 - To create your own translation, create a new `<locale_code>.json` inside `lang/` following the existing format.
 - Players can switch their personal language at any time with `/trollify lang <code>`.
