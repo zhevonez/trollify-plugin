@@ -13,8 +13,8 @@
 - 🛡️ **Granular Permissions & Protection**: Namespaced permission nodes.
 
 <p align="center">
-  <img src="assets/preview.webp" alt="Trollify Demo" width="750" /><br>
-  <sub><em>(Demo recorded on v0.1.0)</em></sub>
+  <img src="assets/preview040.webp" alt="Trollify Demo" width="750" /><br>
+  <sub><em>(Demo recorded on v0.4.0)</em></sub>
 </p>
 
 ---
