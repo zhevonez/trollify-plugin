@@ -1,13 +1,14 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs,
     path::{Path, PathBuf},
     sync::{OnceLock, RwLock},
 };
 
-use pumpkin_plugin_api_v0_2::{Player, command::CommandSender};
-use serde::{Deserialize, Serialize};
+use pumpkin_plugin_api_v0_2::{Player, command::CommandSender, uuid::Uuid};
 use tracing::warn;
+
+use crate::config;
 
 const EMBEDDED_LANGS: &[(&str, &str)] = &[
     ("en_us", include_str!("../lang/en_us.json")),
@@ -18,23 +19,15 @@ const EMBEDDED_LANGS: &[(&str, &str)] = &[
 ];
 const FALLBACK_LANG: &str = "en_us";
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct PluginConfig {
-    default_lang: String,
-}
-
-impl Default for PluginConfig {
-    fn default() -> Self {
-        Self {
-            default_lang: FALLBACK_LANG.to_string(),
-        }
-    }
+#[inline]
+pub const fn uuid_key(u: &Uuid) -> u128 {
+    ((u.high as u128) << 64) | (u.low as u128)
 }
 
 struct I18nState {
     data_folder: PathBuf,
-    config: PluginConfig,
-    player_langs: HashMap<String, String>,
+    player_langs_fast: HashMap<u128, String>,
+    player_langs_disk: HashMap<String, String>,
     bundles: HashMap<String, HashMap<String, String>>,
 }
 
@@ -42,40 +35,87 @@ static STATE: OnceLock<RwLock<I18nState>> = OnceLock::new();
 
 pub fn init(data_folder: &str) {
     let data_path = PathBuf::from(data_folder);
+    let (bundles, player_langs_fast, player_langs_disk) = load_all(&data_path);
+    let _ = STATE.set(RwLock::new(I18nState {
+        data_folder: data_path,
+        player_langs_fast,
+        player_langs_disk,
+        bundles,
+    }));
+}
+
+pub fn reload() {
+    let Some(lock) = STATE.get() else { return };
+    let data_path = {
+        let Ok(guard) = lock.read() else { return };
+        guard.data_folder.clone()
+    };
+    let (bundles, player_langs_fast, player_langs_disk) = load_all(&data_path);
+    if let Ok(mut guard) = lock.write() {
+        guard.bundles = bundles;
+        guard.player_langs_fast = player_langs_fast;
+        guard.player_langs_disk = player_langs_disk;
+    }
+}
+
+fn load_all(
+    data_path: &Path,
+) -> (
+    HashMap<String, HashMap<String, String>>,
+    HashMap<u128, String>,
+    HashMap<String, String>,
+) {
     let mut bundles = HashMap::new();
+    let mut parsed_defaults = Vec::with_capacity(EMBEDDED_LANGS.len());
 
     for &(code, content) in EMBEDDED_LANGS {
-        let map: HashMap<String, String> =
-            serde_json::from_str(content).unwrap_or_default();
-        bundles.insert(code.to_string(), map);
+        let map: HashMap<String, String> = serde_json::from_str(content).unwrap_or_default();
+        bundles.insert(code.to_string(), map.clone());
+        parsed_defaults.push((code, content, map));
     }
 
     let lang_dir = data_path.join("lang");
     if let Err(err) = fs::create_dir_all(&lang_dir) {
-        warn!("Cannot create data/lang folder (fs.write.data missing?): {err}. Using embedded translations.");
+        warn!("Cannot create data/lang folder (fs.write.data missing?): {err}");
     } else {
-        for &(code, content) in EMBEDDED_LANGS {
-            ensure_default_lang_file(&lang_dir.join(format!("{code}.json")), content);
+        for (code, content, map) in &parsed_defaults {
+            migrate_builtin_lang(&lang_dir.join(format!("{code}.json")), map, content);
         }
         load_disk_bundles(&lang_dir, &mut bundles);
     }
 
-    let config = load_or_create_config(&data_path);
-    let player_langs = load_player_langs(&data_path);
+    let disk_langs = load_player_langs(data_path);
+    let mut fast_langs = HashMap::with_capacity(disk_langs.len());
+    for (uuid_str, code) in &disk_langs {
+        if let Some(u) = pumpkin_plugin_api_v0_2::uuid::parse(uuid_str) {
+            fast_langs.insert(uuid_key(&u), code.clone());
+        }
+    }
 
-    let state = I18nState {
-        data_folder: data_path,
-        config,
-        player_langs,
-        bundles,
-    };
-
-    let _ = STATE.set(RwLock::new(state));
+    (bundles, fast_langs, disk_langs)
 }
 
-fn ensure_default_lang_file(path: &Path, content: &str) {
+fn migrate_builtin_lang(path: &Path, builtin: &HashMap<String, String>, raw_default: &str) {
     if !path.exists() {
-        let _ = fs::write(path, content);
+        let _ = fs::write(path, raw_default);
+        return;
+    }
+    let Ok(raw) = fs::read_to_string(path) else {
+        return;
+    };
+    let Ok(mut disk_map) = serde_json::from_str::<BTreeMap<String, String>>(&raw) else {
+        return;
+    };
+
+    let mut changed = false;
+    for (k, v) in builtin {
+        if !disk_map.contains_key(k) {
+            disk_map.insert(k.clone(), v.clone());
+            changed = true;
+        }
+    }
+    if changed && let Ok(pretty) = serde_json::to_string_pretty(&disk_map) {
+        let _ = fs::write(path, pretty);
     }
 }
 
@@ -103,20 +143,6 @@ fn load_disk_bundles(lang_dir: &Path, bundles: &mut HashMap<String, HashMap<Stri
     }
 }
 
-fn load_or_create_config(data_dir: &Path) -> PluginConfig {
-    let path = data_dir.join("config.json");
-    if let Ok(raw) = fs::read_to_string(&path)
-        && let Ok(cfg) = serde_json::from_str::<PluginConfig>(&raw)
-    {
-        return cfg;
-    }
-    let cfg = PluginConfig::default();
-    if let Ok(json) = serde_json::to_string_pretty(&cfg) {
-        let _ = fs::write(&path, json);
-    }
-    cfg
-}
-
 fn load_player_langs(data_dir: &Path) -> HashMap<String, String> {
     let path = data_dir.join("player_langs.json");
     if let Ok(raw) = fs::read_to_string(&path)
@@ -127,18 +153,9 @@ fn load_player_langs(data_dir: &Path) -> HashMap<String, String> {
     HashMap::new()
 }
 
-fn save_config(state: &I18nState) {
-    let path = state.data_folder.join("config.json");
-    if let Ok(json) = serde_json::to_string_pretty(&state.config)
-        && let Err(err) = fs::write(path, json)
-    {
-        warn!("Failed to save config.json: {err}");
-    }
-}
-
 fn save_player_langs(state: &I18nState) {
     let path = state.data_folder.join("player_langs.json");
-    if let Ok(json) = serde_json::to_string_pretty(&state.player_langs)
+    if let Ok(json) = serde_json::to_string_pretty(&state.player_langs_disk)
         && let Err(err) = fs::write(path, json)
     {
         warn!("Failed to save player_langs.json: {err}");
@@ -162,28 +179,28 @@ pub fn is_supported_lang(code: &str) -> bool {
     if normalized == "auto" {
         return true;
     }
-    let Some(lock) = STATE.get() else {
-        return false;
-    };
-    lock.read()
-        .is_ok_and(|g| g.bundles.contains_key(&normalized))
+    STATE.get().is_some_and(|lock| {
+        lock.read()
+            .is_ok_and(|g| g.bundles.contains_key(&normalized))
+    })
 }
 
 pub fn resolve_player_lang(player: &Player) -> String {
-    let uuid = player.get_id().to_string();
+    let key = uuid_key(&player.get_id());
     let client_locale = player.get_locale().to_lowercase();
-    resolve_by_uuid(Some(&uuid), Some(&client_locale))
+    resolve_internal(Some(key), Some(&client_locale))
 }
 
 pub fn resolve_sender_lang(sender: &CommandSender) -> String {
     if let Some(player) = sender.as_player() {
         resolve_player_lang(&player)
     } else {
-        resolve_by_uuid(None, None)
+        resolve_internal(None, None)
     }
 }
 
-fn resolve_by_uuid(uuid: Option<&str>, client_locale: Option<&str>) -> String {
+fn resolve_internal(key: Option<u128>, client_locale: Option<&str>) -> String {
+    let def_lang = config::default_lang();
     let Some(lock) = STATE.get() else {
         return FALLBACK_LANG.to_string();
     };
@@ -191,10 +208,10 @@ fn resolve_by_uuid(uuid: Option<&str>, client_locale: Option<&str>) -> String {
         return FALLBACK_LANG.to_string();
     };
 
-    let selected = uuid
-        .and_then(|id| guard.player_langs.get(id))
+    let selected = key
+        .and_then(|k| guard.player_langs_fast.get(&k))
         .map(String::as_str)
-        .unwrap_or(guard.config.default_lang.as_str());
+        .unwrap_or(def_lang.as_str());
 
     let effective = if selected.eq_ignore_ascii_case("auto") {
         client_locale.unwrap_or(FALLBACK_LANG)
@@ -210,49 +227,39 @@ fn resolve_by_uuid(uuid: Option<&str>, client_locale: Option<&str>) -> String {
 }
 
 pub fn current_player_setting(player: &Player) -> String {
-    let uuid = player.get_id().to_string();
+    let key = uuid_key(&player.get_id());
     let Some(lock) = STATE.get() else {
-        return FALLBACK_LANG.to_string();
+        return config::default_lang();
     };
     let Ok(guard) = lock.read() else {
-        return FALLBACK_LANG.to_string();
+        return config::default_lang();
     };
     guard
-        .player_langs
-        .get(&uuid)
+        .player_langs_fast
+        .get(&key)
         .cloned()
-        .unwrap_or_else(|| guard.config.default_lang.clone())
+        .unwrap_or_else(config::default_lang)
 }
 
 pub fn set_player_lang(player: &Player, code: Option<&str>) {
-    let uuid = player.get_id().to_string();
+    let uuid = player.get_id();
+    let fast_key = uuid_key(&uuid);
+    let disk_key = uuid.to_string();
+
     let Some(lock) = STATE.get() else { return };
     if let Ok(mut guard) = lock.write() {
         match code {
             Some(c) => {
-                guard.player_langs.insert(uuid, c.to_lowercase());
+                let lower = c.to_lowercase();
+                guard.player_langs_fast.insert(fast_key, lower.clone());
+                guard.player_langs_disk.insert(disk_key, lower);
             }
             None => {
-                guard.player_langs.remove(&uuid);
+                guard.player_langs_fast.remove(&fast_key);
+                guard.player_langs_disk.remove(&disk_key);
             }
         }
         save_player_langs(&guard);
-    }
-}
-
-pub fn default_lang() -> String {
-    let Some(lock) = STATE.get() else {
-        return FALLBACK_LANG.to_string();
-    };
-    lock.read()
-        .map_or_else(|_| FALLBACK_LANG.to_string(), |g| g.config.default_lang.clone())
-}
-
-pub fn set_default_lang(code: &str) {
-    let Some(lock) = STATE.get() else { return };
-    if let Ok(mut guard) = lock.write() {
-        guard.config.default_lang = code.to_lowercase();
-        save_config(&guard);
     }
 }
 

@@ -8,9 +8,13 @@ use pumpkin_plugin_api_v0_2::{
     common::NamedColor,
 };
 
-use crate::{i18n, permissions::PERM_ADMIN, text};
-use crate::updater::{self, UpdateStatus};
-use crate::stats;
+use crate::{
+    config, i18n,
+    permissions::{PERM_ADMIN, PERM_USE},
+    stats, text,
+    trolls::TrollAction,
+    updater::{self, UpdateStatus},
+};
 
 pub struct AboutCommand;
 
@@ -23,7 +27,7 @@ impl CommandHandler for AboutCommand {
     ) -> Result<i32, CommandError> {
         let lang = i18n::resolve_sender_lang(&sender);
         let version = env!("CARGO_PKG_VERSION");
-        let author = env!("CARGO_PKG_AUTHORS");
+        let authors = env!("CARGO_PKG_AUTHORS").replace(':', ", ");
 
         let header = text::prefix().add_child(
             TextComponent::text(&i18n::tr_args(&lang, "about.header", &[("version", version)]))
@@ -31,10 +35,10 @@ impl CommandHandler for AboutCommand {
                 .bold(true),
         );
         sender.send_message(header);
-        sender.send_message(text::info(&format!(
-            "  {}",
-            i18n::tr_args(&lang, "about.author", &[("author", author)])
-        )));
+        sender.send_message(text::accent(
+            &format!("  {}", i18n::tr(&lang, "about.author")),
+            &authors,
+        ));
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "about.description")
@@ -55,6 +59,9 @@ impl CommandHandler for HelpCommand {
     ) -> Result<i32, CommandError> {
         let lang = i18n::resolve_sender_lang(&sender);
         let langs = i18n::available_langs().join(", ");
+        let is_admin = sender.is_console()
+            || sender.has_permission(PERM_ADMIN.to_string()).await;
+        let can_use = is_admin || sender.has_permission(PERM_USE.to_string()).await;
 
         sender.send_message(
             text::prefix().add_child(
@@ -64,18 +71,23 @@ impl CommandHandler for HelpCommand {
             ),
         );
 
-        let lines = [
-            ("/troll <player>", i18n::tr(&lang, "help.troll")),
-            ("/trollify [about]", i18n::tr(&lang, "help.about")),
-            ("/trollify help", i18n::tr(&lang, "help.help")),
-            (
-                "/trollify lang <code>",
-                i18n::tr_args(&lang, "help.lang", &[("langs", &langs)]),
-            ),
-            ("/trollify top", i18n::tr(&lang, "help.top")),
-            ("/trollify defaultlang <code>", i18n::tr(&lang, "help.defaultlang")),
-            ("/trollify checkupdate", i18n::tr(&lang, "help.checkupdate")),
-        ];
+        let mut lines: Vec<(&str, String)> = Vec::new();
+        if can_use {
+            lines.push(("/troll", i18n::tr(&lang, "help.troll_picker")));
+            lines.push(("/troll <player> [action|random]", i18n::tr(&lang, "help.troll")));
+            lines.push(("/trollify top", i18n::tr(&lang, "help.top")));
+        }
+        lines.push(("/trollify [about]", i18n::tr(&lang, "help.about")));
+        lines.push(("/trollify help", i18n::tr(&lang, "help.help")));
+        lines.push((
+            "/trollify lang <code>",
+            i18n::tr_args(&lang, "help.lang", &[("langs", &langs)]),
+        ));
+        if is_admin {
+            lines.push(("/trollify defaultlang <code>", i18n::tr(&lang, "help.defaultlang")));
+            lines.push(("/trollify reload", i18n::tr(&lang, "help.reload")));
+            lines.push(("/trollify checkupdate", i18n::tr(&lang, "help.checkupdate")));
+        }
 
         for (cmd, desc) in lines {
             let line = TextComponent::text("  • ")
@@ -99,6 +111,10 @@ impl CommandHandler for TopCommand {
         _server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
+        if !sender.is_console() && !sender.has_permission(PERM_USE.to_string()).await {
+            return Err(CommandError::PermissionDenied);
+        }
+
         let lang = i18n::resolve_sender_lang(&sender);
         let data = stats::snapshot();
 
@@ -122,25 +138,19 @@ impl CommandHandler for TopCommand {
 
         let mut targets: Vec<_> = data.by_target.into_values().collect();
         targets.sort_by(|a, b| b.count.cmp(&a.count));
-
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "stats.top_targets")
         )));
         for (i, item) in targets.into_iter().take(5).enumerate() {
-            let line = TextComponent::text(&format!("    #{}: ", i + 1))
-                .color_named(NamedColor::DarkGray)
-                .add_child(TextComponent::text(&item.name).color_named(NamedColor::Yellow))
-                .add_child(
-                    TextComponent::text(&format!(" ({})", item.count))
-                        .color_named(NamedColor::Gray),
-                );
-            sender.send_message(line);
+            sender.send_message(text::accent(
+                &format!("    #{}: ", i + 1),
+                &format!("{} ({})", item.name, item.count),
+            ));
         }
 
         let mut admins: Vec<_> = data.by_admin.into_values().collect();
         admins.sort_by(|a, b| b.count.cmp(&a.count));
-
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "stats.top_admins")
@@ -156,6 +166,46 @@ impl CommandHandler for TopCommand {
             sender.send_message(line);
         }
 
+        let mut actions: Vec<_> = data.by_action.into_iter().collect();
+        actions.sort_by(|a, b| b.1.cmp(&a.1));
+        sender.send_message(text::info(&format!(
+            "  {}",
+            i18n::tr(&lang, "stats.top_actions")
+        )));
+        for (i, (slug, count)) in actions.into_iter().take(5).enumerate() {
+            let label = TrollAction::from_slug(&slug)
+                .map(|a| i18n::tr(&lang, a.meta().title_key))
+                .unwrap_or(slug);
+            let line = TextComponent::text(&format!("    #{}: ", i + 1))
+                .color_named(NamedColor::DarkGray)
+                .add_child(TextComponent::text(&label).color_named(NamedColor::Green))
+                .add_child(
+                    TextComponent::text(&format!(" ({count})")).color_named(NamedColor::Gray),
+                );
+            sender.send_message(line);
+        }
+
+        Ok(1)
+    }
+}
+
+pub struct ReloadCommand;
+
+impl CommandHandler for ReloadCommand {
+    async fn handle(
+        &self,
+        sender: CommandSender,
+        _server: Server,
+        _args: ConsumedArgs,
+    ) -> Result<i32, CommandError> {
+        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
+            return Err(CommandError::PermissionDenied);
+        }
+
+        config::reload();
+        i18n::reload();
+        let lang = i18n::resolve_sender_lang(&sender);
+        sender.send_message(text::success(&i18n::tr(&lang, "reload.done")));
         Ok(1)
     }
 }
@@ -169,9 +219,7 @@ impl CommandHandler for CheckUpdateCommand {
         _server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        if !sender.is_console()
-            && !sender.has_permission(PERM_ADMIN.to_string()).await
-        {
+        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
             return Err(CommandError::PermissionDenied);
         }
 
@@ -226,7 +274,7 @@ impl CommandHandler for LangInfoCommand {
         let lang = i18n::resolve_sender_lang(&sender);
         let current = sender
             .as_player()
-            .map_or_else(i18n::default_lang, |p| i18n::current_player_setting(&p));
+            .map_or_else(config::default_lang, |p| i18n::current_player_setting(&p));
         let langs = i18n::available_langs().join(", ");
 
         sender.send_message(text::info(&i18n::tr_args(
@@ -303,9 +351,7 @@ impl CommandHandler for DefaultLangSetCommand {
         _server: Server,
         args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
-        if !sender.is_console()
-            && !sender.has_permission(PERM_ADMIN.to_string()).await
-        {
+        if !sender.is_console() && !sender.has_permission(PERM_ADMIN.to_string()).await {
             return Err(CommandError::PermissionDenied);
         }
 
@@ -324,7 +370,7 @@ impl CommandHandler for DefaultLangSetCommand {
             ))));
         }
 
-        i18n::set_default_lang(&code);
+        config::set_default_lang(&code);
         let new_lang = i18n::resolve_sender_lang(&sender);
         sender.send_message(text::success(&i18n::tr_args(
             &new_lang,

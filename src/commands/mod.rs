@@ -9,12 +9,12 @@ mod troll;
 mod trollify;
 
 use troll::{
-    OnlinePlayerSuggester, TrollActionCommandHandler, TrollActionSuggester, TrollTargetHandler,
-    TrollUsageHandler,
+    OnlinePlayerSuggester, TrollActionCommandHandler, TrollActionSuggester,
+    TrollPickerCommandHandler, TrollTargetHandler,
 };
 use trollify::{
     AboutCommand, CheckUpdateCommand, DefaultLangSetCommand, HelpCommand, LangInfoCommand,
-    LangSetCommand, LangSuggester, TopCommand,
+    LangSetCommand, LangSuggester, ReloadCommand, TopCommand,
 };
 
 pub fn register(context: &Context) {
@@ -25,6 +25,7 @@ pub fn register(context: &Context) {
     .then(CommandNode::literal("about").execute(AboutCommand))
     .then(CommandNode::literal("help").execute(HelpCommand))
     .then(CommandNode::literal("top").execute(TopCommand))
+    .then(CommandNode::literal("reload").execute(ReloadCommand))
     .then(CommandNode::literal("checkupdate").execute(CheckUpdateCommand))
     .then(
         CommandNode::literal("lang")
@@ -48,7 +49,7 @@ pub fn register(context: &Context) {
 
     let troll_cmd = Command::new(
         &["troll".to_string()],
-        "Open the troll GUI or execute a troll action directly",
+        "Open player picker, target GUI, or execute a troll action",
     )
     .then(
         CommandNode::argument("player", &ArgumentType::String(StringType::SingleWord))
@@ -60,7 +61,7 @@ pub fn register(context: &Context) {
             )
             .execute(TrollTargetHandler),
     )
-    .execute(TrollUsageHandler);
+    .execute(TrollPickerCommandHandler);
 
     context.register_command(troll_cmd, PERM_USE);
 }

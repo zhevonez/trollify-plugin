@@ -25,6 +25,7 @@ pub struct StatsData {
 struct StatsState {
     path: PathBuf,
     data: StatsData,
+    dirty: bool,
 }
 
 static STATS: OnceLock<Mutex<StatsState>> = OnceLock::new();
@@ -35,7 +36,11 @@ pub fn init(data_folder: &str) {
         .ok()
         .and_then(|raw| serde_json::from_str::<StatsData>(&raw).ok())
         .unwrap_or_default();
-    let _ = STATS.set(Mutex::new(StatsState { path, data }));
+    let _ = STATS.set(Mutex::new(StatsState {
+        path,
+        data,
+        dirty: false,
+    }));
 }
 
 pub fn record(
@@ -72,10 +77,21 @@ pub fn record(
         .entry(action_slug.to_string())
         .or_insert(0) += 1;
 
-    if let Ok(json) = serde_json::to_string_pretty(&guard.data)
-        && let Err(err) = fs::write(&guard.path, json)
-    {
-        warn!("Failed to save stats.json: {err}");
+    guard.dirty = true;
+}
+
+pub fn flush_if_dirty() {
+    let Some(lock) = STATS.get() else { return };
+    let Ok(mut guard) = lock.lock() else { return };
+    if !guard.dirty {
+        return;
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&guard.data) {
+        if let Err(err) = fs::write(&guard.path, json) {
+            warn!("Failed to save stats.json: {err}");
+        } else {
+            guard.dirty = false;
+        }
     }
 }
 

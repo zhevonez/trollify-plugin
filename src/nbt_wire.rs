@@ -49,10 +49,13 @@ fn write_tag_header(buf: &mut Vec<u8>, tag_type: u8, name: &str) {
 }
 
 fn write_nbt_str(buf: &mut Vec<u8>, s: &str) {
-    let bytes = s.as_bytes();
-    let len = bytes.len().min(u16::MAX as usize) as u16;
-    buf.extend_from_slice(&len.to_be_bytes());
-    buf.extend_from_slice(&bytes[..len as usize]);
+    let mut end = s.len().min(u16::MAX as usize);
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    let slice = &s.as_bytes()[..end];
+    buf.extend_from_slice(&(slice.len() as u16).to_be_bytes());
+    buf.extend_from_slice(slice);
 }
 
 fn write_str_tag(buf: &mut Vec<u8>, name: &str, val: &str) {

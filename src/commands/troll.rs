@@ -14,22 +14,25 @@ use crate::{
     trolls::{self, Caller, TrollAction},
 };
 
-pub struct TrollUsageHandler;
+pub struct TrollPickerCommandHandler;
 
-impl CommandHandler for TrollUsageHandler {
+impl CommandHandler for TrollPickerCommandHandler {
     async fn handle(
         &self,
         sender: CommandSender,
-        _server: Server,
+        server: Server,
         _args: ConsumedArgs,
     ) -> Result<i32, CommandError> {
         let lang = i18n::resolve_sender_lang(&sender);
-        let key = if sender.as_player().is_none() {
-            "cmd.player_only"
-        } else {
-            "cmd.troll.usage"
+        let Some(caller) = sender.as_player() else {
+            return Err(CommandError::CommandFailed(text::error(&i18n::tr(
+                &lang,
+                "cmd.player_only",
+            ))));
         };
-        Err(CommandError::CommandFailed(text::error(&i18n::tr(&lang, key))))
+
+        gui::open_player_picker(&caller, &server, 0).await;
+        Ok(1)
     }
 }
 
@@ -100,7 +103,11 @@ impl CommandHandler for TrollActionCommandHandler {
             _ => return Err(CommandError::InvalidConsumption(None)),
         };
 
-        let Some(action) = TrollAction::from_slug(&action_slug) else {
+        let action = if action_slug.eq_ignore_ascii_case("random") {
+            TrollAction::pick_random()
+        } else if let Some(a) = TrollAction::from_slug(&action_slug) {
+            a
+        } else {
             return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
                 &caller_lang,
                 "cmd.troll.unknown_action",
@@ -142,7 +149,7 @@ async fn check_exempt(
         return Ok(());
     }
     if let Some(caller) = caller_player
-        && caller.get_id().to_string() == target.get_id().to_string()
+        && i18n::uuid_key(&caller.get_id()) == i18n::uuid_key(&target.get_id())
     {
         return Ok(());
     }
@@ -198,15 +205,15 @@ impl CommandSuggestionHandler for TrollActionSuggester {
         request: SuggestionRequest,
     ) -> CommandSuggestions {
         let prefix = request.remaining.to_lowercase();
-        let values = TrollAction::ALL
-            .iter()
-            .map(|a| a.slug())
+        let mut values: Vec<CommandSuggestion> = std::iter::once("random")
+            .chain(TrollAction::ALL.iter().map(|a| a.meta().slug))
             .filter(|slug| slug.starts_with(&prefix))
             .map(|slug| CommandSuggestion {
                 value: slug.to_string(),
                 tooltip: None,
             })
             .collect();
+        values.sort_by(|a, b| a.value.cmp(&b.value));
 
         CommandSuggestions {
             start: request.start,
