@@ -118,7 +118,7 @@ impl CommandHandler for TrollActionCommandHandler {
 
         let caller_player = sender.as_player();
 
-        if target_name == "*" {
+        if target_name.eq_ignore_ascii_case("all") || target_name == "*" {
             let mut count = 0u32;
             for target in server.get_all_players() {
                 if check_exempt(&sender, caller_player.as_ref(), &target, &caller_lang)
@@ -223,9 +223,9 @@ impl CommandSuggestionHandler for OnlinePlayerSuggester {
     ) -> CommandSuggestions {
         let prefix = request.remaining.to_lowercase();
         let mut values: Vec<CommandSuggestion> = Vec::new();
-        if "*".starts_with(&prefix) {
+        if "all".starts_with(&prefix) {
             values.push(CommandSuggestion {
-                value: "*".to_string(),
+                value: "all".to_string(),
                 tooltip: None,
             });
         }
