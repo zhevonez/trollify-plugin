@@ -168,6 +168,18 @@
   "troll.dialog.pranked": "Gotcha! You have been pranked by an admin :)",
   "troll.sound.name": "Random Spooky Sound",
   "troll.sound.lore": "Plays a creepy cave, ghast, or warden sound",
+  "troll.fire.name": "Visual Fire",
+  "troll.fire.lore": "Sets target visually on fire (no damage)",
+  "troll.demo.name": "Fake Demo Screen",
+  "troll.demo.lore": "Shows the 'Buy Minecraft Demo' popup (Java)",
+  "troll.demo.no_java": "Target {player} is not on Java Edition.",
+  "troll.credits.name": "End Credits Prank",
+  "troll.credits.lore": "Opens the Minecraft victory credits screen (Java)",
+  "troll.credits.no_java": "Target {player} is not on Java Edition.",
+  "troll.sign.name": "Sign Editor Trap",
+  "troll.sign.lore": "Forces a blank sign editor onto their screen",
+  "troll.mass.done": "Executed '{action}' on {count} player(s).",
+  "troll.mass.none": "No eligible online players found (all offline or exempt).",
 
   "troll.cleanse.done": "Cleaned all troll effects from {player}."
 }

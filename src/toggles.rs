@@ -19,6 +19,7 @@ pub struct PlayerToggles {
     pub ghost_hide_others: bool,
     pub fake_diamond_blocks: HashSet<Coord>,
     pub fake_lava_blocks: HashSet<Coord>,
+    pub fake_sign_blocks: HashSet<Coord>,
 }
 
 impl PlayerToggles {
@@ -28,6 +29,7 @@ impl PlayerToggles {
             && !self.ghost_hide_others
             && self.fake_diamond_blocks.is_empty()
             && self.fake_lava_blocks.is_empty()
+            && self.fake_sign_blocks.is_empty()
     }
 }
 
@@ -170,6 +172,7 @@ pub fn clear_all_for(uuid: &Uuid) -> Vec<BlockPos> {
     t.fake_diamond_blocks
         .into_iter()
         .chain(t.fake_lava_blocks)
+        .chain(t.fake_sign_blocks)
         .map(|(x, y, z)| BlockPos { x, y, z })
         .collect()
 }

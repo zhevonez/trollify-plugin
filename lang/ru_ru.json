@@ -167,6 +167,18 @@
   "troll.sound.name": "Случайный жуткий звук",
   "troll.sound.lore": "Проигрывает звук пещеры, гаста или Вардена",
 
+  "troll.credits.name": "Розыгрыш с финальными титрами",
+  "troll.fire.name": "Визуальный огонь",
+  "troll.demo.lore": "Показывает окно «Купить Minecraft Demo» (Java)",
+  "troll.credits.lore": "Открывает экран победных титров Minecraft (Java)",
+  "troll.mass.done": "Действие «{action}» выполнено для игроков: {count}.",
+  "troll.fire.lore": "Визуально поджигает цель (без урона)",
+  "troll.demo.no_java": "Игрок {player} не использует Java Edition.",
+  "troll.sign.lore": "Открывает на экране пустой редактор таблички",
+  "troll.credits.no_java": "Игрок {player} не использует Java Edition.",
+  "troll.demo.name": "Фейковый экран демоверсии",
+  "troll.mass.none": "Подходящих игроков в сети нет (все офлайн или защищены).",
+  "troll.sign.name": "Ловушка с редактором таблички",
   "troll.cleanse.done": "Все эффекты и тумблеры сняты с {player}.",
   "picker.title_static": "Trollify » Выбор цели",
   "gui.title_static": "Trollify » {player}"

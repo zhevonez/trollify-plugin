@@ -17,7 +17,7 @@ use trollify::{
     LangSetCommand, LangSuggester, ReloadCommand, TopCommand,
 };
 
-pub fn register(context: &Context) {
+pub async fn register(context: &Context) {
     let trollify_cmd = Command::new(
         &["trollify".to_string()],
         "Trollify service commands",
@@ -45,7 +45,7 @@ pub fn register(context: &Context) {
     )
     .execute(AboutCommand);
 
-    context.register_command(trollify_cmd, PERM_ABOUT);
+    context.register_command(trollify_cmd, PERM_ABOUT.to_string()).await;
 
     let troll_cmd = Command::new(
         &["troll".to_string()],
@@ -63,5 +63,5 @@ pub fn register(context: &Context) {
     )
     .execute(TrollPickerCommandHandler);
 
-    context.register_command(troll_cmd, PERM_USE);
+    context.register_command(troll_cmd, PERM_USE.to_string()).await;
 }

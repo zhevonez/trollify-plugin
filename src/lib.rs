@@ -48,7 +48,7 @@ impl Plugin for TrollifyPlugin {
         i18n::init(&data_dir);
         stats::init(&data_dir);
         permissions::register(&context)?;
-        commands::register(&context);
+        commands::register(&context).await;
         gui::register_events(&context);
 
         // Отложенное сохранение stats.json каждые 15 секунд (300 тиков)

@@ -103,10 +103,11 @@ impl CommandHandler for TrollActionCommandHandler {
             _ => return Err(CommandError::InvalidConsumption(None)),
         };
 
-        let action = if action_slug.eq_ignore_ascii_case("random") {
-            TrollAction::pick_random()
+        let is_random = action_slug.eq_ignore_ascii_case("random");
+        let parsed_action = if is_random {
+            None
         } else if let Some(a) = TrollAction::from_slug(&action_slug) {
-            a
+            Some(a)
         } else {
             return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
                 &caller_lang,
@@ -114,6 +115,52 @@ impl CommandHandler for TrollActionCommandHandler {
                 &[("action", &action_slug)],
             ))));
         };
+
+        let caller_player = sender.as_player();
+
+        if target_name == "*" {
+            let mut count = 0u32;
+            for target in server.get_all_players() {
+                if check_exempt(&sender, caller_player.as_ref(), &target, &caller_lang)
+                    .await
+                    .is_err()
+                {
+                    continue;
+                }
+                let action = parsed_action.unwrap_or_else(TrollAction::pick_random);
+                trolls::execute_with_notify(
+                    action,
+                    Caller::Sender(&sender),
+                    &server,
+                    &target,
+                    &caller_lang,
+                    false,
+                )
+                .await;
+                count += 1;
+            }
+
+            if count == 0 {
+                return Err(CommandError::CommandFailed(text::error(&i18n::tr(
+                    &caller_lang,
+                    "troll.mass.none",
+                ))));
+            }
+
+            let action_label = match parsed_action {
+                Some(a) => i18n::tr(&caller_lang, a.meta().title_key),
+                None => "random".to_string(),
+            };
+            let count_str = count.to_string();
+            sender.send_message(text::success(&i18n::tr_args(
+                &caller_lang,
+                "troll.mass.done",
+                &[("action", &action_label), ("count", &count_str)],
+            )));
+            return Ok(1);
+        }
+
+        let action = parsed_action.unwrap_or_else(TrollAction::pick_random);
 
         let Some(target) = find_online_player(&server, &target_name) else {
             return Err(CommandError::CommandFailed(text::error(&i18n::tr_args(
@@ -123,7 +170,6 @@ impl CommandHandler for TrollActionCommandHandler {
             ))));
         };
 
-        let caller_player = sender.as_player();
         check_exempt(&sender, caller_player.as_ref(), &target, &caller_lang).await?;
 
         trolls::execute(
@@ -176,16 +222,24 @@ impl CommandSuggestionHandler for OnlinePlayerSuggester {
         request: SuggestionRequest,
     ) -> CommandSuggestions {
         let prefix = request.remaining.to_lowercase();
-        let values = server
-            .get_all_players()
-            .into_iter()
-            .map(|p| p.get_name())
-            .filter(|name| name.to_lowercase().starts_with(&prefix))
-            .map(|value| CommandSuggestion {
-                value,
+        let mut values: Vec<CommandSuggestion> = Vec::new();
+        if "*".starts_with(&prefix) {
+            values.push(CommandSuggestion {
+                value: "*".to_string(),
                 tooltip: None,
-            })
-            .collect();
+            });
+        }
+        values.extend(
+            server
+                .get_all_players()
+                .into_iter()
+                .map(|p| p.get_name())
+                .filter(|name| name.to_lowercase().starts_with(&prefix))
+                .map(|value| CommandSuggestion {
+                    value,
+                    tooltip: None,
+                }),
+        );
 
         CommandSuggestions {
             start: request.start,

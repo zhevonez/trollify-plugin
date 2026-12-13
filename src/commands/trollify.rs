@@ -74,7 +74,7 @@ impl CommandHandler for HelpCommand {
         let mut lines: Vec<(&str, String)> = Vec::new();
         if can_use {
             lines.push(("/troll", i18n::tr(&lang, "help.troll_picker")));
-            lines.push(("/troll <player> [action|random]", i18n::tr(&lang, "help.troll")));
+            lines.push(("/troll <player|*> [action|random]", i18n::tr(&lang, "help.troll")));
             lines.push(("/trollify top", i18n::tr(&lang, "help.top")));
         }
         lines.push(("/trollify [about]", i18n::tr(&lang, "help.about")));
@@ -137,7 +137,7 @@ impl CommandHandler for TopCommand {
         );
 
         let mut targets: Vec<_> = data.by_target.into_values().collect();
-        targets.sort_by(|a, b| b.count.cmp(&a.count));
+        targets.sort_by_key(|a| std::cmp::Reverse(a.count));
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "stats.top_targets")
@@ -150,7 +150,7 @@ impl CommandHandler for TopCommand {
         }
 
         let mut admins: Vec<_> = data.by_admin.into_values().collect();
-        admins.sort_by(|a, b| b.count.cmp(&a.count));
+        admins.sort_by_key(|a| std::cmp::Reverse(a.count));
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "stats.top_admins")
@@ -167,7 +167,7 @@ impl CommandHandler for TopCommand {
         }
 
         let mut actions: Vec<_> = data.by_action.into_iter().collect();
-        actions.sort_by(|a, b| b.1.cmp(&a.1));
+        actions.sort_by_key(|a| std::cmp::Reverse(a.1));
         sender.send_message(text::info(&format!(
             "  {}",
             i18n::tr(&lang, "stats.top_actions")

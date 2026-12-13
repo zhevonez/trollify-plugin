@@ -16,7 +16,7 @@ use pumpkin_plugin_api_v0_2::{
         sounds::SoundCategory,
         status_effect::{StatusEffectInstance, StatusEffectType},
     },
-    player::{PlayerWeather, ProjectileType},
+    player::{ClientGameEvent, PlayerWeather, ProjectileType},
     scheduler,
     uuid::Uuid,
     world::{self, EquipmentSlot},
@@ -25,7 +25,6 @@ use pumpkin_plugin_api_v0_2::{
 use crate::{config, i18n, nbt_wire, stats, text, toggles};
 
 pub const DIALOG_PRANK_ID: &str = "trollify:anticheat_prank";
-const PLAY_SHOW_DIALOG_PACKET_ID_26_3: i32 = 143;
 
 static CURSES: OnceLock<Mutex<HashMap<u128, CurseEntry>>> = OnceLock::new();
 static RNG_COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -88,7 +87,6 @@ pub async fn cleanup_on_unload(server: &Server) {
         bar.remove_all().await;
     }
 
-    // Полная очистка всех активных эффектов/тумблеров у онлайн-игроков при выгрузке
     let toggled_keys = toggles::drain_all_toggled_uuids();
     let all_players = server.get_all_players();
 
@@ -97,6 +95,7 @@ pub async fn cleanup_on_unload(server: &Server) {
         let pkey = i18n::uuid_key(&pid);
 
         p.reset_camera();
+        p.as_entity().set_visual_fire(false);
         if p.is_movement_locked() {
             p.set_movement_locked(false);
             p.set_freeze_ticks(0);
@@ -183,6 +182,10 @@ pub enum TrollAction {
     DropItem,
     Dizzy,
     SpookySound,
+    VisualFire,
+    FakeDemo,
+    FakeCredits,
+    SignTrap,
     Cleanse,
 }
 
@@ -216,6 +219,10 @@ impl TrollAction {
         Self::DropItem,
         Self::Dizzy,
         Self::SpookySound,
+        Self::VisualFire,
+        Self::FakeDemo,
+        Self::FakeCredits,
+        Self::SignTrap,
         Self::Cleanse,
     ];
 
@@ -233,6 +240,10 @@ impl TrollAction {
         Self::Dizzy,
         Self::DropItem,
         Self::SpookySound,
+        Self::VisualFire,
+        Self::FakeDemo,
+        Self::FakeCredits,
+        Self::SignTrap,
     ];
 
     pub fn pick_random() -> Self {
@@ -381,6 +392,26 @@ impl TrollAction {
                 color: NamedColor::Green, title_key: "troll.sound.name", lore_key: "troll.sound.lore",
                 kind: ActionKind::Instant, refreshes_gui: false,
             },
+            Self::VisualFire => ActionMeta {
+                slug: "fire", page: 1, slot: 30, item_id: "minecraft:blaze_powder",
+                color: NamedColor::Gold, title_key: "troll.fire.name", lore_key: "troll.fire.lore",
+                kind: ActionKind::Instant, refreshes_gui: false,
+            },
+            Self::FakeDemo => ActionMeta {
+                slug: "demo", page: 1, slot: 31, item_id: "minecraft:oak_door",
+                color: NamedColor::Yellow, title_key: "troll.demo.name", lore_key: "troll.demo.lore",
+                kind: ActionKind::Instant, refreshes_gui: false,
+            },
+            Self::FakeCredits => ActionMeta {
+                slug: "credits", page: 1, slot: 32, item_id: "minecraft:end_portal_frame",
+                color: NamedColor::LightPurple, title_key: "troll.credits.name", lore_key: "troll.credits.lore",
+                kind: ActionKind::Instant, refreshes_gui: false,
+            },
+            Self::SignTrap => ActionMeta {
+                slug: "sign", page: 1, slot: 33, item_id: "minecraft:oak_sign",
+                color: NamedColor::Aqua, title_key: "troll.sign.name", lore_key: "troll.sign.lore",
+                kind: ActionKind::Instant, refreshes_gui: false,
+            },
             Self::Cleanse => ActionMeta {
                 slug: "cleanse", page: 255, slot: 47, item_id: "minecraft:milk_bucket",
                 color: NamedColor::Green, title_key: "gui.cleanse.name", lore_key: "gui.cleanse.lore",
@@ -415,6 +446,7 @@ impl TrollAction {
             Self::PumpkinHelmet => Some(cfg.pumpkin_secs),
             Self::HijackCamera => Some(cfg.camera_secs),
             Self::FakeDiamonds => Some(cfg.fake_diamonds_ttl_secs),
+            Self::VisualFire => Some(cfg.visual_fire_secs),
             Self::ToggleCurse => Some(cfg.curse_triggers as u64 * cfg.curse_interval_secs),
             _ => None,
         }
@@ -475,6 +507,17 @@ pub async fn execute(
     target: &Player,
     caller_lang: &str,
 ) {
+    execute_with_notify(action, caller, server, target, caller_lang, true).await;
+}
+
+pub async fn execute_with_notify(
+    action: TrollAction,
+    caller: Caller<'_>,
+    server: &Server,
+    target: &Player,
+    caller_lang: &str,
+    notify: bool,
+) {
     let target_name = target.get_name();
     let target_uuid = target.get_id();
     let target_lang = i18n::resolve_player_lang(target);
@@ -500,7 +543,9 @@ pub async fn execute(
                 1.0,
                 1.0,
             );
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Slap => {
             target.send_hurt_animation(90.0);
@@ -511,7 +556,9 @@ pub async fn execute(
                 1.0,
                 1.0,
             );
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ToggleFreeze => {
             let locked = !target.is_movement_locked();
@@ -525,12 +572,14 @@ pub async fn execute(
                     0.8,
                 );
             }
-            let key = if locked { "troll.freeze.on" } else { "troll.freeze.off" };
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                key,
-                &[("player", &target_name)],
-            )));
+            if notify {
+                let key = if locked { "troll.freeze.on" } else { "troll.freeze.off" };
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    key,
+                    &[("player", &target_name)],
+                )));
+            }
         }
         TrollAction::Levitate => {
             target
@@ -543,7 +592,9 @@ pub async fn execute(
                     show_icon: false,
                 })
                 .await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Spin180 => {
             spin_180(target);
@@ -553,7 +604,9 @@ pub async fn execute(
                 0.8,
                 1.2,
             );
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Barrage => {
             for i in 0..4 {
@@ -570,11 +623,12 @@ pub async fn execute(
                 1.0,
                 0.9,
             );
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::FakeLava => {
             if let Some(lava_block) = world::get_block_by_name("minecraft:lava") {
-                // Сбросим старую фейк-лаву, если была
                 let old_lava: Vec<toggles::Coord> = toggles::update(&target_uuid, |t| {
                     t.fake_lava_blocks.drain().collect()
                 })
@@ -628,7 +682,9 @@ pub async fn execute(
                     }
                 });
             }
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Apocalypse => {
             let active = target.get_player_weather().is_some() || target.get_player_time().is_some();
@@ -649,16 +705,18 @@ pub async fn execute(
                     .strike_lightning(target.get_position(), true)
                     .await;
             }
-            let key = if active {
-                "troll.apocalypse.off"
-            } else {
-                "troll.apocalypse.on"
-            };
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                key,
-                &[("player", &target_name)],
-            )));
+            if notify {
+                let key = if active {
+                    "troll.apocalypse.off"
+                } else {
+                    "troll.apocalypse.on"
+                };
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    key,
+                    &[("player", &target_name)],
+                )));
+            }
         }
         TrollAction::PumpkinHelmet => {
             let entity_id = target.as_entity().get_id();
@@ -684,7 +742,9 @@ pub async fn execute(
                         .await;
                 }
             });
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::FakeCreeper => {
             target.play_custom_sound(
@@ -697,9 +757,14 @@ pub async fn execute(
                 .color_named(NamedColor::Green)
                 .bold(true);
             target.show_actionbar(msg);
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Screamer => {
+            if let Some(java) = target.as_java() {
+                java.send_game_event(ClientGameEvent::PlayElderGuardianMobAppearance, 0.0);
+            }
             target.send_title_animation(5, 40, 10);
             let title = TextComponent::text(&i18n::tr(&target_lang, "troll.screamer.title"))
                 .color_named(NamedColor::DarkRed)
@@ -714,34 +779,48 @@ pub async fn execute(
                 1.0,
                 0.7,
             );
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::FakeLightning => {
             target
                 .get_world()
                 .strike_lightning(target.get_position(), true)
                 .await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ShaderCreeper => {
             toggle_shader(target, "minecraft:creeper").await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ShaderSpider => {
             toggle_shader(target, "minecraft:spider").await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ShaderInvert => {
             toggle_shader(target, "minecraft:invert").await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ShaderBlur => {
             toggle_shader(target, "minecraft:blur").await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ShaderClear => {
             target.clear_post_effects().await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ToggleSneakSpring => {
             let enabled = toggles::update(&target_uuid, |t| {
@@ -749,16 +828,18 @@ pub async fn execute(
                 t.sneak_spring
             })
             .unwrap_or(false);
-            let key = if enabled {
-                "troll.sneak_spring.on"
-            } else {
-                "troll.sneak_spring.off"
-            };
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                key,
-                &[("player", &target_name)],
-            )));
+            if notify {
+                let key = if enabled {
+                    "troll.sneak_spring.on"
+                } else {
+                    "troll.sneak_spring.off"
+                };
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    key,
+                    &[("player", &target_name)],
+                )));
+            }
         }
         TrollAction::ToggleChatGarble => {
             let enabled = toggles::update(&target_uuid, |t| {
@@ -766,20 +847,21 @@ pub async fn execute(
                 t.chat_garble
             })
             .unwrap_or(false);
-            let key = if enabled {
-                "troll.chat_garble.on"
-            } else {
-                "troll.chat_garble.off"
-            };
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                key,
-                &[("player", &target_name)],
-            )));
+            if notify {
+                let key = if enabled {
+                    "troll.chat_garble.on"
+                } else {
+                    "troll.chat_garble.off"
+                };
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    key,
+                    &[("player", &target_name)],
+                )));
+            }
         }
         TrollAction::FakeDiamonds => {
             if let Some(ore) = world::get_block_by_name("minecraft:deepslate_diamond_ore") {
-                // Сначала сбросим предыдущие фейковые алмазы у цели
                 let old: Vec<toggles::Coord> = toggles::update(&target_uuid, |t| {
                     t.fake_diamond_blocks.drain().collect()
                 })
@@ -791,7 +873,6 @@ pub async fn execute(
                 let ore_id = ore.default_state_id;
                 let pos = target.get_position();
                 let yaw_rad = target.get_yaw().to_radians() as f64;
-                // Взгляд вперёд + перпендикуляр вправо, чтобы жила 2x2 всегда стояла лицом к игроку
                 let fx = pos.0 - yaw_rad.sin() * 2.5;
                 let fz = pos.2 + yaw_rad.cos() * 2.5;
                 let rx = yaw_rad.cos().round() as i32;
@@ -832,7 +913,9 @@ pub async fn execute(
                     }
                 });
             }
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ToggleGhost => {
             let enabled = toggles::update(&target_uuid, |t| {
@@ -852,16 +935,18 @@ pub async fn execute(
                 }
             }
 
-            let key = if enabled {
-                "troll.ghost.on"
-            } else {
-                "troll.ghost.off"
-            };
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                key,
-                &[("player", &target_name)],
-            )));
+            if notify {
+                let key = if enabled {
+                    "troll.ghost.on"
+                } else {
+                    "troll.ghost.off"
+                };
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    key,
+                    &[("player", &target_name)],
+                )));
+            }
         }
         TrollAction::HijackCamera => {
             remove_camera_bat(server, &target_uuid);
@@ -890,16 +975,20 @@ pub async fn execute(
                     p.reset_camera();
                 }
             });
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::ToggleBossBar => {
             if let Some(existing) = toggles::take_bossbar(&target_uuid) {
                 existing.remove_all().await;
-                caller.send(text::success(&i18n::tr_args(
-                    caller_lang,
-                    "troll.bossbar.off",
-                    &[("player", &target_name)],
-                )));
+                if notify {
+                    caller.send(text::success(&i18n::tr_args(
+                        caller_lang,
+                        "troll.bossbar.off",
+                        &[("player", &target_name)],
+                    )));
+                }
             } else if let Some(p) = server.get_player_by_uuid(target_uuid) {
                 let title = TextComponent::text(&i18n::tr(&target_lang, "troll.bossbar.bar_title"))
                     .color_named(NamedColor::DarkRed)
@@ -921,34 +1010,44 @@ pub async fn execute(
                     0.8,
                 );
 
-                caller.send(text::success(&i18n::tr_args(
-                    caller_lang,
-                    "troll.bossbar.on",
-                    &[("player", &target_name)],
-                )));
+                if notify {
+                    caller.send(text::success(&i18n::tr_args(
+                        caller_lang,
+                        "troll.bossbar.on",
+                        &[("player", &target_name)],
+                    )));
+                }
             }
         }
         TrollAction::ToggleCurse => {
             if is_cursed(&target_uuid) {
                 cancel_curse(&target_uuid);
-                caller.send(text::success(&i18n::tr_args(
-                    caller_lang,
-                    "troll.curse.off",
-                    &[("player", &target_name)],
-                )));
+                if notify {
+                    caller.send(text::success(&i18n::tr_args(
+                        caller_lang,
+                        "troll.curse.off",
+                        &[("player", &target_name)],
+                    )));
+                }
             } else {
                 start_curse(target_uuid, cfg.curse_triggers, cfg.curse_interval_secs);
-                caller.send(text::success(&i18n::tr_args(
-                    caller_lang,
-                    "troll.curse.on",
-                    &[("player", &target_name)],
-                )));
+                if notify {
+                    caller.send(text::success(&i18n::tr_args(
+                        caller_lang,
+                        "troll.curse.on",
+                        &[("player", &target_name)],
+                    )));
+                }
             }
         }
         TrollAction::FakeDialog => {
             let sent_raw = if let Some(java) = target.as_java() {
-                let ver_debug = format!("{:?}", java.get_version());
-                if matches!(ver_debug.as_str(), "V263" | "V26_3") {
+                let packet_id = match format!("{:?}", java.get_version()).as_str() {
+                    "V263" | "V26_3" => Some(143),
+                    "V264" | "V26_4" => Some(144),
+                    _ => None,
+                };
+                if let Some(pid) = packet_id {
                     let payload = nbt_wire::build_notice_dialog_packet_payload(
                         &i18n::tr(&target_lang, "troll.dialog.title"),
                         &i18n::tr(&target_lang, "troll.dialog.body"),
@@ -956,7 +1055,7 @@ pub async fn execute(
                         &i18n::tr(&target_lang, "troll.dialog.tooltip"),
                         DIALOG_PRANK_ID,
                     );
-                    java.send_raw_packet(PLAY_SHOW_DIALOG_PACKET_ID_26_3, &payload);
+                    java.send_raw_packet(pid, &payload);
                     true
                 } else {
                     false
@@ -966,22 +1065,28 @@ pub async fn execute(
             };
 
             if sent_raw {
-                notify_done(&caller, caller_lang, action, &target_name);
+                if notify {
+                    notify_done(&caller, caller_lang, action, &target_name);
+                }
             } else {
                 target.send_system_message(
                     text::error(&i18n::tr(&target_lang, "troll.dialog.body")),
                     false,
                 );
-                caller.send(text::info(&i18n::tr_args(
-                    caller_lang,
-                    "troll.dialog.no_java",
-                    &[("player", &target_name)],
-                )));
+                if notify {
+                    caller.send(text::info(&i18n::tr_args(
+                        caller_lang,
+                        "troll.dialog.no_java",
+                        &[("player", &target_name)],
+                    )));
+                }
             }
         }
         TrollAction::DropItem => {
             target.drop_held_item(false).await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Dizzy => {
             target
@@ -1004,17 +1109,96 @@ pub async fn execute(
                     show_icon: false,
                 })
                 .await;
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::SpookySound => {
             play_random_spooky(target);
-            notify_done(&caller, caller_lang, action, &target_name);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
+        }
+        TrollAction::VisualFire => {
+            target.as_entity().set_visual_fire(true);
+            target.play_custom_sound(
+                "minecraft:entity.blaze.shoot",
+                SoundCategory::Hostile,
+                0.8,
+                1.0,
+            );
+            let delay_ticks = cfg.visual_fire_secs.max(1) * 20;
+            scheduler::schedule_delayed_task(delay_ticks, move |srv| async move {
+                if let Some(p) = srv.get_player_by_uuid(target_uuid) {
+                    p.as_entity().set_visual_fire(false);
+                }
+            });
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
+        }
+        TrollAction::FakeDemo => {
+            if let Some(java) = target.as_java() {
+                java.send_game_event(ClientGameEvent::DemoEvent, 0.0);
+                if notify {
+                    notify_done(&caller, caller_lang, action, &target_name);
+                }
+            } else if notify {
+                caller.send(text::info(&i18n::tr_args(
+                    caller_lang,
+                    "troll.demo.no_java",
+                    &[("player", &target_name)],
+                )));
+            }
+        }
+        TrollAction::FakeCredits => {
+            if let Some(java) = target.as_java() {
+                java.send_game_event(ClientGameEvent::WinGame, 1.0);
+                if notify {
+                    notify_done(&caller, caller_lang, action, &target_name);
+                }
+            } else if notify {
+                caller.send(text::info(&i18n::tr_args(
+                    caller_lang,
+                    "troll.credits.no_java",
+                    &[("player", &target_name)],
+                )));
+            }
+        }
+        TrollAction::SignTrap => {
+            let pos = target.get_position();
+            let sign_pos = BlockPos {
+                x: pos.0.floor() as i32,
+                y: pos.1.floor() as i32 + 3,
+                z: pos.2.floor() as i32,
+            };
+            if let Some(sign_block) = world::get_block_by_name("minecraft:oak_sign") {
+                target.send_block_change(sign_pos, sign_block.default_state_id);
+                let coord = (sign_pos.x, sign_pos.y, sign_pos.z);
+                toggles::update(&target_uuid, |t| {
+                    t.fake_sign_blocks.insert(coord);
+                });
+                scheduler::schedule_delayed_task(100, move |srv| async move {
+                    let removed = toggles::update(&target_uuid, |t| {
+                        t.fake_sign_blocks.remove(&coord)
+                    })
+                    .unwrap_or(false);
+                    if removed && let Some(p) = srv.get_player_by_uuid(target_uuid) {
+                        p.reset_block_change(sign_pos);
+                    }
+                });
+            }
+            target.open_sign_editor(sign_pos, true);
+            if notify {
+                notify_done(&caller, caller_lang, action, &target_name);
+            }
         }
         TrollAction::Cleanse => {
             target.clear_effects();
             target.clear_post_effects().await;
             target.set_movement_locked(false);
             target.set_freeze_ticks(0);
+            target.as_entity().set_visual_fire(false);
             target.reset_player_weather();
             target.reset_player_time();
             target.reset_camera();
@@ -1043,11 +1227,13 @@ pub async fn execute(
                 .send_equipment_change(entity_id, EquipmentSlot::Head, real_helmet)
                 .await;
 
-            caller.send(text::success(&i18n::tr_args(
-                caller_lang,
-                "troll.cleanse.done",
-                &[("player", &target_name)],
-            )));
+            if notify {
+                caller.send(text::success(&i18n::tr_args(
+                    caller_lang,
+                    "troll.cleanse.done",
+                    &[("player", &target_name)],
+                )));
+            }
         }
     }
 }
@@ -1126,7 +1312,6 @@ fn start_curse(target_uuid: Uuid, triggers: u8, interval_secs: u64) {
             _ => spin_180(&target),
         }
 
-        // Отменяем сразу после последнего срабатывания, без лишнего цикла ожидания
         if let Some(id) = cancel_after {
             scheduler::cancel_task(id);
         }

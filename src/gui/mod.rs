@@ -120,7 +120,7 @@ async fn fill_picker_in_inv(
     let caller_key = i18n::uuid_key(&caller.get_id());
 
     let mut online = server.get_all_players();
-    online.sort_by(|a, b| a.get_name().to_lowercase().cmp(&b.get_name().to_lowercase()));
+    online.sort_by_key(|a| a.get_name().to_lowercase());
 
     let per_page = PICKER_SLOTS.len();
     let total_pages = online.len().div_ceil(per_page).max(1) as u8;
@@ -278,7 +278,7 @@ pub async fn open_troll_gui(caller: &Player, target: &Player, page: u8) {
         {
             continue;
         }
-        let is_border = slot < 9 || slot >= 45 || slot % 9 == 0 || slot % 9 == 8;
+        let is_border = !(9..45).contains(&slot) || slot % 9 == 0 || slot % 9 == 8;
         let pane = if is_border { &border_pane } else { &inner_pane };
         gui.set_item(slot, pane.clone().await).await;
     }
@@ -696,7 +696,7 @@ async fn make_item_colored_lore(
         .italic(false);
     item.set_custom_name(Some(title)).await;
 
-    if !lore.is_empty() {
+     if !lore.is_empty() {
         let lore_components: Vec<TextComponent> = lore
             .iter()
             .map(|(line, c)| TextComponent::text(line).color_named(*c).italic(false))
@@ -944,10 +944,11 @@ impl EventHandler<PlayerJoinEvent> for GhostJoinHandler {
 
         for p in server.get_all_players() {
             let pkey = i18n::uuid_key(&p.get_id());
-            if pkey != joined_key && viewers.contains(&pkey) {
-                if let Some(target_to_hide) = server.get_player_by_name(&joined_name) {
-                    p.hide_player(target_to_hide);
-                }
+            if pkey != joined_key
+                && viewers.contains(&pkey)
+                && let Some(target_to_hide) = server.get_player_by_name(&joined_name)
+            {
+                p.hide_player(target_to_hide);
             }
         }
     }

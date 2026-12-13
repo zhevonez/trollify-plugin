@@ -33,14 +33,20 @@ struct I18nState {
 
 static STATE: OnceLock<RwLock<I18nState>> = OnceLock::new();
 
+struct LoadedI18n {
+    bundles: HashMap<String, HashMap<String, String>>,
+    fast_langs: HashMap<u128, String>,
+    disk_langs: HashMap<String, String>,
+}
+
 pub fn init(data_folder: &str) {
     let data_path = PathBuf::from(data_folder);
-    let (bundles, player_langs_fast, player_langs_disk) = load_all(&data_path);
+    let loaded = load_all(&data_path);
     let _ = STATE.set(RwLock::new(I18nState {
         data_folder: data_path,
-        player_langs_fast,
-        player_langs_disk,
-        bundles,
+        player_langs_fast: loaded.fast_langs,
+        player_langs_disk: loaded.disk_langs,
+        bundles: loaded.bundles,
     }));
 }
 
@@ -50,21 +56,15 @@ pub fn reload() {
         let Ok(guard) = lock.read() else { return };
         guard.data_folder.clone()
     };
-    let (bundles, player_langs_fast, player_langs_disk) = load_all(&data_path);
+    let loaded = load_all(&data_path);
     if let Ok(mut guard) = lock.write() {
-        guard.bundles = bundles;
-        guard.player_langs_fast = player_langs_fast;
-        guard.player_langs_disk = player_langs_disk;
+        guard.bundles = loaded.bundles;
+        guard.player_langs_fast = loaded.fast_langs;
+        guard.player_langs_disk = loaded.disk_langs;
     }
 }
 
-fn load_all(
-    data_path: &Path,
-) -> (
-    HashMap<String, HashMap<String, String>>,
-    HashMap<u128, String>,
-    HashMap<String, String>,
-) {
+fn load_all(data_path: &Path) -> LoadedI18n {
     let mut bundles = HashMap::new();
     let mut parsed_defaults = Vec::with_capacity(EMBEDDED_LANGS.len());
 
@@ -92,7 +92,11 @@ fn load_all(
         }
     }
 
-    (bundles, fast_langs, disk_langs)
+    LoadedI18n {
+        bundles,
+        fast_langs,
+        disk_langs,
+    }
 }
 
 fn migrate_builtin_lang(path: &Path, builtin: &HashMap<String, String>, raw_default: &str) {

@@ -18,6 +18,7 @@ pub struct PluginConfig {
     pub fake_diamonds_ttl_secs: u64,
     pub curse_triggers: u8,
     pub curse_interval_secs: u64,
+    pub visual_fire_secs: u64,
 }
 
 impl Default for PluginConfig {
@@ -31,6 +32,7 @@ impl Default for PluginConfig {
             fake_diamonds_ttl_secs: 60,
             curse_triggers: 6,
             curse_interval_secs: 10,
+            visual_fire_secs: 4,
         }
     }
 }
