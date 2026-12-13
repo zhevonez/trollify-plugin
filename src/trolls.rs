@@ -8,7 +8,7 @@ use std::{
 };
 
 use pumpkin_plugin_api_v0_2::{
-    EntityType, ItemStack, Player, Server, TextComponent,
+    EntityType, ItemStack, JavaMinecraftVersion, Player, Server, TextComponent,
     boss_bar::{BossBar, BossBarColor, BossBarDivision, BossBarMetadata},
     command::CommandSender,
     common::{BlockPos, NamedColor},
@@ -95,6 +95,7 @@ pub async fn cleanup_on_unload(server: &Server) {
         let pkey = i18n::uuid_key(&pid);
 
         p.reset_camera();
+        p.as_entity().set_fire_ticks(-1);
         p.as_entity().set_visual_fire(false);
         if p.is_movement_locked() {
             p.set_movement_locked(false);
@@ -1042,10 +1043,16 @@ pub async fn execute_with_notify(
         }
         TrollAction::FakeDialog => {
             let sent_raw = if let Some(java) = target.as_java() {
-                let packet_id = match format!("{:?}", java.get_version()).as_str() {
-                    "V263" | "V26_3" => Some(143),
-                    "V264" | "V26_4" => Some(144),
-                    _ => None,
+                let ver = java.get_version();
+                let packet_id = match ver {
+                    JavaMinecraftVersion::V263 => Some(143),
+                    JavaMinecraftVersion::V264 => Some(144),
+                    _ => {
+                        tracing::warn!(
+                            "FakeDialog fallback for {target_name}: unsupported Java version {ver:?}"
+                        );
+                        None
+                    }
                 };
                 if let Some(pid) = packet_id {
                     let payload = nbt_wire::build_notice_dialog_packet_payload(
@@ -1120,17 +1127,31 @@ pub async fn execute_with_notify(
             }
         }
         TrollAction::VisualFire => {
-            target.as_entity().set_visual_fire(true);
+            let delay_ticks = cfg.visual_fire_secs.max(1) * 20;
+            target
+                .add_effect(StatusEffectInstance {
+                    effect_type: StatusEffectType::FireResistance,
+                    duration: delay_ticks as u32 + 20,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: false,
+                    show_icon: false,
+                })
+                .await;
+            let ent = target.as_entity();
+            ent.set_fire_ticks(delay_ticks as i32);
+            ent.set_visual_fire(true);
             target.play_custom_sound(
                 "minecraft:entity.blaze.shoot",
                 SoundCategory::Hostile,
                 0.8,
                 1.0,
             );
-            let delay_ticks = cfg.visual_fire_secs.max(1) * 20;
             scheduler::schedule_delayed_task(delay_ticks, move |srv| async move {
                 if let Some(p) = srv.get_player_by_uuid(target_uuid) {
-                    p.as_entity().set_visual_fire(false);
+                    let e = p.as_entity();
+                    e.set_fire_ticks(-1);
+                    e.set_visual_fire(false);
                 }
             });
             if notify {
@@ -1198,6 +1219,7 @@ pub async fn execute_with_notify(
             target.clear_post_effects().await;
             target.set_movement_locked(false);
             target.set_freeze_ticks(0);
+            target.as_entity().set_fire_ticks(-1);
             target.as_entity().set_visual_fire(false);
             target.reset_player_weather();
             target.reset_player_time();
