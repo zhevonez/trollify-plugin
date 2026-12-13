@@ -1,5 +1,7 @@
 use pumpkin_plugin_api_v0_2::{
-    Context, Plugin, PluginMetadata, Result, permissions as cap_perms, register_plugin, scheduler,
+    Context, Plugin, PluginMetadata, Result,
+    logging::{LogLevel, log},
+    permissions as cap_perms, register_plugin, scheduler,
 };
 use tracing::info;
 
@@ -56,17 +58,23 @@ impl Plugin for TrollifyPlugin {
             stats::flush_if_dirty();
         });
 
-        info!("+------------------------------------------+");
-        info!("|  _____           _ _ _  __               |");
-        info!("| |_   _| __ ___ | | (_)/ _|_   _          |");
-        info!("|   | || '__/ _ \\| | | | |_| | | |         |");
-        info!("|   | || | | (_) | | | |  _| |_| |         |");
-        info!("|   |_||_|  \\___/|_|_|_|_|  \\__, |         |");
-        info!("|                           |___/          |");
-        info!("|  Version : v{:<29}|", env!("CARGO_PKG_VERSION"));
-        info!("|  Runtime : Pumpkin WASM API v0.2 (WASI3) |");
-        info!("|  Status  : Cleanup & Optimization Ready  |");
-        info!("+------------------------------------------+");
+        let ver_line = format!("|  Version : v{:<29}|", env!("CARGO_PKG_VERSION"));
+        let banner = [
+            "+------------------------------------------+",
+            "|  _____          _ _ _  __                |",
+            "| |_   _| __ ___ | | (_)/ _|_   _          |",
+            "|   | || '__/ _ \\| | | | |_| | | |         |",
+            "|   | || | | (_) | | | |  _| |_| |         |",
+            "|   |_||_|  \\___/|_|_|_|_|  \\__, |         |",
+            "|                           |___/          |",
+            &ver_line,
+            "|  Runtime : Pumpkin WASM API v0.2 (WASI3) |",
+            "|  Status  : Pumpkin 0.3.0 (26.4) Ready    |",
+            "+------------------------------------------+",
+        ];
+        for line in banner {
+            log(LogLevel::Info, line);
+        }
 
         Ok(())
     }
