@@ -74,7 +74,7 @@ impl CommandHandler for HelpCommand {
         let mut lines: Vec<(&str, String)> = Vec::new();
         if can_use {
             lines.push(("/troll", i18n::tr(&lang, "help.troll_picker")));
-            lines.push(("/troll <player|*> [action|random]", i18n::tr(&lang, "help.troll")));
+            lines.push(("/troll <player|all> [action|random]", i18n::tr(&lang, "help.troll")));
             lines.push(("/trollify top", i18n::tr(&lang, "help.top")));
         }
         lines.push(("/trollify [about]", i18n::tr(&lang, "help.about")));
